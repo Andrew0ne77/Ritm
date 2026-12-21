@@ -29,6 +29,11 @@ class _Mem(ctypes.Structure):
     _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
 
 
+class _Mem2(ctypes.Structure):  # v2 не считает служебный резерв драйвера занятым — как nvidia-smi
+    _fields_ = [("version", ctypes.c_uint), ("total", ctypes.c_ulonglong), ("reserved", ctypes.c_ulonglong),
+                ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
 class Nvidia:
     def __init__(self):
         self._lib = self._dev = None
@@ -50,6 +55,8 @@ class Nvidia:
         lib.nvmlDeviceGetHandleByIndex_v2.argtypes = [ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)]
         lib.nvmlDeviceGetUtilizationRates.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Util)]
         lib.nvmlDeviceGetMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Mem)]
+        if hasattr(lib, "nvmlDeviceGetMemoryInfo_v2"):
+            lib.nvmlDeviceGetMemoryInfo_v2.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Mem2)]
         lib.nvmlDeviceGetTemperature.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(ctypes.c_uint)]
         n, best = ctypes.c_uint(), 0
         lib.nvmlDeviceGetCount_v2(ctypes.byref(n))
@@ -59,6 +66,16 @@ class Nvidia:
                     not lib.nvmlDeviceGetMemoryInfo(dev, ctypes.byref(mem)) and mem.total > best:
                 best, self._lib, self._dev = mem.total, lib, dev
 
+    def _memory(self):
+        if hasattr(self._lib, "nvmlDeviceGetMemoryInfo_v2"):
+            m = _Mem2(version=ctypes.sizeof(_Mem2) | 2 << 24)
+            if not self._lib.nvmlDeviceGetMemoryInfo_v2(self._dev, ctypes.byref(m)):
+                return m
+        m = _Mem()
+        if self._lib.nvmlDeviceGetMemoryInfo(self._dev, ctypes.byref(m)):
+            raise OSError("драйвер перезапущен")
+        return m
+
     def read(self):
         """{'load', 'used', 'total', 'temp'} или None, если карты NVIDIA нет."""
         try:
@@ -67,9 +84,7 @@ class Nvidia:
                     self._open()
                 if self._dev is None:
                     return None
-            lib, u, m, t = self._lib, _Util(), _Mem(), ctypes.c_uint()
-            if lib.nvmlDeviceGetMemoryInfo(self._dev, ctypes.byref(m)):
-                raise OSError("драйвер перезапущен")
+            lib, u, t, m = self._lib, _Util(), ctypes.c_uint(), self._memory()
             load = None if lib.nvmlDeviceGetUtilizationRates(self._dev, ctypes.byref(u)) else u.gpu
             temp = None if lib.nvmlDeviceGetTemperature(self._dev, 0, ctypes.byref(t)) else t.value
             return {"load": load, "used": m.used, "total": m.total, "temp": temp}
