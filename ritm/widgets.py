@@ -14,7 +14,7 @@ import uuid
 import webbrowser
 from datetime import datetime, timedelta
 
-from . import outage_ua, power, sysmon, theme, winutil
+from . import outage_ua, power, sysmon, theme, weather, winutil
 from .theme import UI, blend
 
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
@@ -627,22 +627,20 @@ class ClockWidget(BaseWidget):
 class SystemWidget(BaseWidget):
     TYPE = "system"
     NAME = "Система"
-    SIZE = (300, 230)
-    MIN = (180, 110)
-    OPTS = dict(cpu=True, ram=True, disk=True, net=True, battery=False, graph=True, disk_path="C:\\")
+    SIZE = (300, 180)
+    MIN = (180, 90)
+    # диски и сеть — отдельные виджеты («Диски», «Сеть»)
+    OPTS = dict(cpu=True, ram=True, battery=False, graph=True)
     SETTINGS = [
         ("bool", "cpu", "Процессор"),
         ("bool", "graph", "График загрузки процессора"),
         ("bool", "ram", "Оперативная память"),
-        ("bool", "disk", "Диск"),
-        ("choice", "disk_path", "Какой диск показывать", sysmon.list_drives),
-        ("bool", "net", "Скорость сети"),
         ("bool", "battery", "Батарея (ноутбук)"),
     ]
-    LABELS = {"cpu": "Процессор", "ram": "Память", "disk": "Диск", "net": "Сеть", "battery": "Батарея"}
+    LABELS = {"cpu": "Процессор", "ram": "Память", "battery": "Батарея"}
 
     def rows(self):
-        return [k for k in ("cpu", "ram", "disk", "net", "battery") if self.o.get(k)]
+        return [k for k in ("cpu", "ram", "battery") if self.o.get(k)]
 
     def title_text(self):
         return self.cfg["title"]
@@ -654,7 +652,7 @@ class SystemWidget(BaseWidget):
         rows = self.rows()
         avail = H - top - pad
         graph = self.o["graph"] and self.o["cpu"]
-        gh = avail * (0.26 if rows else 1) if graph else 0
+        gh = avail * (0.36 if rows else 1) if graph else 0
         n = max(1, len(rows))
         rh = (avail - gh - (pad * 0.5 if graph else 0)) / n
         fs = max(9, min(rh * 0.36, 15 * theme.S) * s)
@@ -664,12 +662,9 @@ class SystemWidget(BaseWidget):
         y = top
         for k in rows:
             lbl = self.LABELS[k]
-            if k == "disk":
-                lbl = f"Диск {self.o['disk_path'].rstrip(chr(92))}"
             self.items["l_" + k] = cv.create_text(pad, y + fs * 0.1, text=lbl, font=lf, fill=self.muted, anchor="nw")
             self.items["v_" + k] = cv.create_text(W - pad, y + fs * 0.1, text="—", font=vf, fill=self.fg, anchor="ne")
-            if k != "net":
-                self.bar("b_" + k, pad + bt / 2, y + fs * 1.55 + bt / 2, W - pad - bt / 2, bt)
+            self.bar("b_" + k, pad + bt / 2, y + fs * 1.55 + bt / 2, W - pad - bt / 2, bt)
             y += rh
         if graph:
             gy0, gy1 = H - pad - gh, H - pad
@@ -703,15 +698,6 @@ class SystemWidget(BaseWidget):
             total = d["ram_total"] / 1024 ** 3
             self.set("v_ram", text=f"{used:.1f} / {total:.0f} ГБ".replace(".", ","))
             self.set_bar("b_ram", p / 100, self.level_color(p))
-        if self.o["disk"]:
-            u = (d.get("disks") or {}).get(self.o["disk_path"])
-            if u:
-                self.set("v_disk", text=f"своб. {sysmon.fmt_bytes(u.free)}")
-                self.set_bar("b_disk", u.percent / 100, self.level_color(u.percent))
-            else:
-                self.set("v_disk", text="нет доступа")
-        if self.o["net"] and "down" in d:
-            self.set("v_net", text=f"↓ {sysmon.fmt_rate(d['down'])}   ↑ {sysmon.fmt_rate(d['up'])}")
         if self.o["battery"]:
             b = d.get("battery")
             if b is None:
@@ -734,6 +720,243 @@ class SystemWidget(BaseWidget):
                     pts += [start + i * step, y1 - (y1 - top) * min(100, v) / 100]
                 self.canvas.coords(self.items["g_line"], *pts)
                 self.canvas.coords(self.items["g_fill"], start, y1, *pts, x1, y1)
+
+
+# =============================================================================
+class NetWidget(BaseWidget):
+    """Скорость сети: приём и отдача с графиком за минуту."""
+    TYPE = "net"
+    NAME = "Сеть"
+    SIZE = (300, 160)
+    MIN = (190, 80)
+    OPTS = dict(graph=True, peak=True)
+    SETTINGS = [
+        ("bool", "graph", "График за минуту"),
+        ("bool", "peak", "Показывать максимум на графике"),
+    ]
+    FLOOR = 50 * 1024  # масштаб графика не мельче 50 КБ/с, иначе фоновый шум выглядит как нагрузка
+
+    @property
+    def up_color(self):
+        return self.status_color("ok")
+
+    def draw(self, W, H):
+        cv = self.canvas
+        pad, top = self.header(W, H)
+        avail = H - top - pad
+        graph = self.o["graph"] and avail > 50 * theme.S
+        vs = max(9, min(avail * (0.2 if graph else 0.42), 19 * theme.S) * self.cfg["scale"])
+        half = (W - 2 * pad) / 2
+        vf = self.fit_font("val", "↓ 888,8 МБ/с", vs, half - 6 * theme.S, "bold")
+        lf = self.font("lbl", max(8, vs * 0.68))
+        for i, (key, name, col) in enumerate((("down", "Приём", self.accent), ("up", "Отдача", self.up_color))):
+            x = pad + i * half
+            cv.create_text(x, top, text=name, font=lf, fill=self.muted, anchor="nw")
+            self.items["v_" + key] = cv.create_text(x, top + vs * 0.95, text="—", font=vf, fill=col, anchor="nw")
+        if graph:
+            gy0, gy1 = top + vs * 2.7, H - pad
+            self._graph = (pad, gy0, W - pad, gy1)
+            cv.create_line(pad, gy1, W - pad, gy1, fill=self.track)
+            self.items["g_fill"] = cv.create_polygon(0, 0, 0, 0, 0, 0, outline="",
+                                                     fill=blend(self.accent, self.bg, 0.78))
+            for key, col in (("up", self.up_color), ("down", self.accent)):
+                self.items["g_" + key] = cv.create_line(0, 0, 0, 0, fill=col, width=max(1.5, 1.6 * theme.S))
+            if self.o["peak"]:
+                self.items["g_lbl"] = cv.create_text(W - pad, gy0, text="", font=self.font("glbl", max(8, vs * 0.6)),
+                                                     fill=self.muted, anchor="ne")
+
+    def refresh(self, now):
+        d = self.app.sysmon.data
+        if not d or "down" not in d:
+            return
+        self.set("v_down", text="↓ " + sysmon.fmt_rate(d["down"]))
+        self.set("v_up", text="↑ " + sysmon.fmt_rate(d["up"]))
+        hist = list(self.app.sysmon.net_hist)
+        if "g_down" not in self.items or len(hist) < 2:
+            return
+        x0, y0, x1, y1 = self._graph
+        real = max(max(p) for p in hist)
+        peak = max(self.FLOOR, real)
+        self.set("g_lbl", text=f"макс. {sysmon.fmt_rate(real)}")
+        top = y0 + (y1 - y0) * 0.22
+        step = (x1 - x0) / (sysmon.SystemMonitor.HISTORY - 1)
+        start = x1 - step * (len(hist) - 1)
+        for i, key in enumerate(("down", "up")):
+            pts = []
+            for n, p in enumerate(hist):
+                pts += [start + n * step, y1 - (y1 - top) * p[i] / peak]
+            self.canvas.coords(self.items["g_" + key], *pts)
+            if key == "down":
+                self.canvas.coords(self.items["g_fill"], start, y1, *pts, x1, y1)
+
+
+# =============================================================================
+class WeatherWidget(BaseWidget):
+    """Погода сейчас и прогноз на 7 дней для выбранного города."""
+    TYPE = "weather"
+    NAME = "Погода"
+    SIZE = (340, 290)
+    MIN = (200, 90)
+    OPTS = dict(city=None, details=True, precip=True)
+    SETTINGS = [
+        ("city", "Город"),
+        ("bool", "details", "Ощущается и ветер"),
+        ("bool", "precip", "Вероятность осадков"),
+    ]
+    STALE = 3 * 3600  # старше — честно пишем, на какое время данные
+
+    def on_create(self):
+        if not weather.valid_city(self.o.get("city")):
+            self.o["city"] = dict(weather.DEFAULT_CITY)
+        self._data = weather.load_cache(self.o["city"])
+        self._error = ""
+        self._next = 0.0
+        self._fetching = False
+        self._result = None
+        self._drawn = None
+        self._images = {}
+
+    def title_text(self):
+        title, city = self.cfg["title"], self.o["city"]["name"]
+        return city if title == self.NAME else f"{title} · {city}"
+
+    def extra_menu(self):
+        return [("Обновить погоду", self.fetch_now),
+                ("Сменить город…", lambda: self.app.open_settings(self)),
+                ("Данные: Open-Meteo.com", lambda: webbrowser.open(weather.SITE_URL))]
+
+    def set_city(self, city):
+        self.o["city"] = dict(city)
+        self._data, self._error = weather.load_cache(city), ""
+        self.fetch_now()
+        self.redraw()
+        self.app.on_widget_changed(self)
+
+    def fetch_now(self):
+        self._next = 0.0
+        self.poll()
+
+    def poll(self):
+        """Вызывается раз в секунду; сеть — раз в полчаса, после ошибки — через 2 минуты."""
+        if self._result is not None:
+            key, data, error = self._result
+            self._result = None
+            if key == weather.city_key(self.o["city"]):
+                self._error = error
+                if data:
+                    self._data = data
+                else:
+                    self._next = min(self._next, time.monotonic() + 120)
+            else:
+                self._next = 0.0  # город сменили во время загрузки
+        if self._fetching or time.monotonic() < self._next:
+            return
+        self._fetching = True
+        self._next = time.monotonic() + weather.REFRESH_MIN * 60
+        city = dict(self.o["city"])
+
+        def run():
+            data, error = None, ""
+            try:
+                data = weather.fetch(city)
+            except Exception as e:
+                error = str(e)[:120]
+            self._result = (weather.city_key(city), data, error)
+            self._fetching = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def _icon(self, kind, size, x, y, anchor="center"):
+        size = max(8, int(size))
+        img = self._images.get((kind, size))
+        if img is None:
+            img = self._images[(kind, size)] = tk.PhotoImage(master=self.win, data=weather.icon_png(kind, size))
+        self.canvas.create_image(x, y, image=img, anchor=anchor)
+
+    def _state(self):
+        """Всё, от чего зависит картинка: меняется — перерисовываем."""
+        d = self._data
+        if not d:
+            return None, self._error, False, None
+        stale = time.time() - d["fetched_at"] > self.STALE
+        return d["fetched_at"], self._error if stale else "", stale, weather.city_today(d)
+
+    def draw(self, W, H):
+        cv, S = self.canvas, theme.S
+        pad, top = self.header(W, H)
+        avail = H - top - pad
+        d = self._data
+        self._drawn = self._state()
+        if len(self._images) > 40:  # размеры при растягивании окна
+            self._images.clear()
+        if not d:
+            cv.create_text(pad, top, anchor="nw", width=W - 2 * pad, font=self.font("small", 13 * S), fill=self.muted,
+                           text=(self._error[:1].upper() + self._error[1:]) or "Загружаем погоду…")
+            return
+        days = weather.upcoming(d)
+        col_w = (W - 2 * pad) / weather.DAYS
+        f = max(8, min(col_w * 0.31, avail * 0.066, 15 * S) * self.cfg["scale"])
+        # что из прогноза помещается по высоте: день, иконка, максимум, минимум, осадки
+        ic = min(col_w * 0.8, avail * 0.17, 44 * S)
+        head_min = min(avail, 48 * S)
+        need = f * 3.1 + ic
+        show_days = bool(days) and avail - head_min >= need
+        show_min = show_days and avail - head_min >= need + f * 1.45
+        show_rain = show_min and self.o["precip"] and avail - head_min >= need + f * 2.9
+        fh = need + f * 1.45 * (show_min + show_rain) if show_days else 0
+        head = min(avail - fh, max(92 * S, avail * 0.38))
+        # сейчас
+        big = min(head, W * 0.24)
+        cy = top + head / 2 - (head * 0.06 if show_days else 0)
+        icon, text = weather.describe(d["code"], d["is_day"])
+        self._icon(icon, big, pad, cy, "w")
+        tf = self.font("temp", big * 0.5, "bold", theme.FONT_DISPLAY)
+        tx = pad + big * 1.12
+        cv.create_text(tx, cy, text=weather.fmt_temp(d["temp"]).rstrip("°"), font=tf, fill=self.fg, anchor="w")
+        tx += tf.measure(weather.fmt_temp(d["temp"]).rstrip("°"))
+        cf = self.font("unit", big * 0.21)
+        cv.create_text(tx + 2 * S, cy - big * 0.13, text="°C", font=cf, fill=self.fg, anchor="w")
+        tx += cf.measure("°C") + 14 * S
+        lines = [text]
+        if self._drawn[2]:
+            lines.append((self._error + " · " if self._error else "") + "данные от "
+                         + time.strftime("%d.%m %H:%M", time.localtime(d["fetched_at"])))
+        elif self.o["details"]:
+            lines += [f"Ощущается {weather.fmt_temp(d['feels'])}"] if d["feels"] is not None else []
+            lines += [f"Ветер {round(d['wind'])} м/с"] if d["wind"] is not None else []
+        room = W - pad - tx
+        if room > 50 * S:
+            sf = self.font("small", max(8, min(head * 0.17, 13 * S) * self.cfg["scale"]))
+            cv.create_text(W - pad, cy, text="\n".join(lines), font=sf, fill=self.fg, anchor="e", justify="right",
+                           width=room)
+        if not show_days:
+            return
+        # прогноз
+        nf, hf = self.font("day", f), self.font("max", f * 1.08, "bold")
+        lf, rf = self.font("min", f), self.font("rain", f * 0.86)
+        y0 = H - pad - fh
+        today = weather.city_today(d)
+        for i, day in enumerate(days[:weather.DAYS]):
+            x = pad + col_w * (i + 0.5)
+            y = y0
+            name = "Сег" if day["date"] == today else power.DAY_SHORT[day["date"].weekday()]
+            cv.create_text(x, y, text=name, font=nf, fill=self.accent if day["date"] == today else self.fg, anchor="n")
+            y += f * 1.6
+            self._icon(weather.describe(day["code"])[0], ic, x, y + ic / 2)
+            y += ic + f * 0.1
+            cv.create_text(x, y, text=weather.fmt_temp(day["max"]), font=hf, fill=self.fg, anchor="n")
+            if show_min:
+                y += f * 1.45
+                cv.create_text(x, y, text=weather.fmt_temp(day["min"]), font=lf, fill=self.muted, anchor="n")
+            if show_rain and day["precip"] is not None:
+                y += f * 1.5
+                txt = f"{round(day['precip'])}%"
+                tw, dw = rf.measure(txt), f * 0.75
+                self._icon("drop", dw, x - tw / 2, y + f * 0.62)
+                cv.create_text(x - tw / 2 + dw * 0.75, y, text=txt, font=rf, fill=self.fg, anchor="nw")
+
+    def refresh(self, now):
+        if self._drawn != self._state():
+            self.redraw()
 
 
 # =============================================================================
@@ -1424,10 +1647,13 @@ class ComfyWidget(BaseWidget):
         self.set_button_enabled("clear", q > 0)
 
 
-WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, SystemWidget, DisksWidget, PowerWidget, ComfyWidget)}
+WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, WeatherWidget, SystemWidget, NetWidget, DisksWidget, PowerWidget,
+                                     ComfyWidget)}
 TYPE_INFO = {
     "clock": ("clock", "Часы", "Время и дата"),
-    "system": ("system", "Система", "ЦП, память, диск, сеть"),
+    "weather": ("weather", "Погода", "Прогноз на 7 дней"),
+    "system": ("system", "Система", "Процессор и память"),
+    "net": ("net", "Сеть", "Скорость и график"),
     "disks": ("disks", "Диски", "Свободное место"),
     "power": ("power", "Отключения", "График и обратный отсчёт"),
     "comfy": ("comfy", "ComfyUI", "Прогресс и очередь"),

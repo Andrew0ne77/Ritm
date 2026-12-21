@@ -54,6 +54,7 @@ class SystemMonitor:
 
     def __init__(self):
         self.cpu_hist = deque(maxlen=self.HISTORY)
+        self.net_hist = deque(maxlen=self.HISTORY)  # (приём, отдача), байт/с
         self.data = {}
         self._disk_cache = {}
         self._battery = (0.0, None)
@@ -84,6 +85,7 @@ class SystemMonitor:
                 dt = max(0.2, now - t0)
                 d["down"] = max(0, (net.bytes_recv - n0.bytes_recv) / dt)
                 d["up"] = max(0, (net.bytes_sent - n0.bytes_sent) / dt)
+                self.net_hist.append((d["down"], d["up"]))
             self._net_prev = (now, net)
         except Exception:
             pass

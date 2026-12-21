@@ -84,7 +84,8 @@ def normalize_widgets(data):
         data = data.get("widgets") or []
     out = []
     for item in data if isinstance(data, list) else []:
-        if isinstance(item, dict) and item.get("type") in ("clock", "system", "disks", "power", "comfy"):
+        if isinstance(item, dict) and item.get("type") in ("clock", "weather", "system", "net", "disks",
+                                                                 "power", "comfy"):
             out.append(item)
     return out
 

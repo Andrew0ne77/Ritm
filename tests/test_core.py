@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["RITM_DATA_DIR"] = tempfile.mkdtemp(prefix="ritm_test_")
 
-from ritm import comfy, outage_ua, power, storage, sysmon  # noqa: E402
+from ritm import comfy, outage_ua, power, storage, sysmon, weather  # noqa: E402
 
 
 class PowerTests(unittest.TestCase):
@@ -279,6 +279,71 @@ class OutageUaTests(unittest.TestCase):
         self.assertEqual(sched["dates"], {"2026-12-21": "07:00–07:30, 12:30–17:00, 23:00–24:00"})
         with self.assertRaises(ValueError):
             power.schedule_from_json(self.raw(), "1.1")
+
+
+def weather_raw(first):
+    """Ответ Open-Meteo на 7 дней начиная с first."""
+    return {"utc_offset_seconds": 7200,
+            "current": {"temperature_2m": 5.6, "apparent_temperature": 2.4, "weather_code": 45, "is_day": 1,
+                        "wind_speed_10m": 1.66},
+            "daily": {"time": [(first + timedelta(days=i)).isoformat() for i in range(7)],
+                      "weather_code": [3, 63, 71, 0, 2, 95, 66],
+                      "temperature_2m_max": [8.4, 4.8, -0.2, -3.5, 4.2, 17.4, 6.8],
+                      "temperature_2m_min": [4.3, 1.8, -13.0, -12.7, 2.5, 13.9, 2.4],
+                      "precipitation_probability_max": [33, 90, 100, 0, 16, None, 28]}}
+
+
+class WeatherTests(unittest.TestCase):
+    CITY = {"name": "Тест", "region": "", "lat": 46.48572, "lon": 30.74383}
+
+    class Resp:
+        def __init__(self, body):
+            self.body = body
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def test_fetch_and_cache(self):
+        body = json.dumps(weather_raw(date(2026, 12, 22))).encode()
+        urls = []
+        w = weather.fetch(self.CITY, opener=lambda r, timeout: urls.append(r.full_url) or self.Resp(body))
+        self.assertIn("latitude=46.4857", urls[0])
+        self.assertEqual((w["temp"], len(w["days"]), w["days"][5]["precip"]), (5.6, 7, None))
+        for bad in (b"<html>", b"[]", b'{"current": {}}'):  # плохой ответ не портит кеш
+            with self.assertRaises(ValueError):
+                weather.fetch(self.CITY, opener=lambda r, timeout: self.Resp(bad))
+
+        def offline(r, timeout):
+            raise urllib.error.URLError("offline")
+        with self.assertRaisesRegex(ValueError, "нет связи"):
+            weather.fetch(self.CITY, opener=offline)
+        self.assertEqual(weather.load_cache(self.CITY), w)
+        self.assertIsNone(weather.load_cache(dict(self.CITY, lat=1.0)))
+
+    def test_days_by_city_time(self):
+        w = weather.parse(weather_raw(date(2026, 12, 22)), 0)
+        ts = datetime(2026, 12, 22, 23, 30, tzinfo=timezone.utc).timestamp()  # в городе (UTC+2) уже 23-е
+        self.assertEqual(weather.upcoming(w, ts)[0]["date"], date(2026, 12, 23))
+        self.assertEqual(len(weather.upcoming(w, ts)), 6)
+
+    def test_text(self):
+        self.assertEqual([weather.fmt_temp(t) for t in (5.6, -0.2, -12.7, None)], ["6°", "0°", "−13°", "—"])
+        self.assertEqual(weather.describe(0, False)[0], "clear-night")
+        self.assertEqual(weather.describe(63, False), ("rain", "Дождь"))
+        self.assertEqual(weather.describe(12345)[0], "cloud")
+
+    def test_search(self):
+        body = json.dumps({"results": [{"name": "Одесса", "latitude": 46.5, "longitude": 30.7, "country": "Украина",
+                                        "admin1": "Одесская область"}, {"name": "без координат"}]}).encode()
+        res = weather.search("одесса", opener=lambda r, timeout: self.Resp(body))
+        self.assertEqual(res, [{"name": "Одесса", "region": "Одесская область, Украина", "lat": 46.5, "lon": 30.7}])
+        self.assertEqual(weather.search("б"), [])
 
 
 class DisksTests(unittest.TestCase):

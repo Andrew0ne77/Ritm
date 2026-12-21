@@ -37,7 +37,7 @@ ICON = {
     "add": "\uE710", "close": "\uE711", "settings": "\uE713", "delete": "\uE74D",
     "view": "\uE7B3", "hide": "\uED1A", "lock": "\uE72E", "unlock": "\uE785",
     "save": "\uE74E", "folder": "\uE8B7", "refresh": "\uE72C", "clock": "\uE823",
-    "system": "\uE9D9", "disks": "\uEDA2", "power": "\uE945", "comfy": "\uE8B9", "edit": "\uE70F",
+    "system": "\uE9D9", "disks": "\uEDA2", "net": "\uE968", "weather": "\uE753", "power": "\uE945", "comfy": "\uE8B9", "edit": "\uE70F",
     "copy": "\uE8C8", "upload": "\uE898", "download": "\uE896",
 }
 

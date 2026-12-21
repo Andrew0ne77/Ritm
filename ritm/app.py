@@ -469,7 +469,7 @@ class RhythmApp:
         self.root.deiconify()
         if not getattr(self, "_placed", False):
             self._placed = True
-            self.root.geometry(f"{px(460)}x{px(640)}")
+            self.root.geometry(f"{px(460)}x{min(px(740), self.root.winfo_screenheight() - px(90))}")
             ui.center_on(self.root)
             ui.dark_window(self.root)
         self.root.lift()
@@ -736,12 +736,14 @@ class RhythmApp:
         for w in visible:
             if w.TYPE == "system":
                 need_sys = True
-                if w.o.get("disk"):
-                    disks.add(w.o.get("disk_path") or "C:\\")
                 battery = battery or w.o.get("battery")
             elif w.TYPE == "disks":
                 need_sys = True
                 disks.update(w.paths())
+            elif w.TYPE == "net":
+                need_sys = True
+            elif w.TYPE == "weather":
+                w.poll()
         if need_sys:
             self.sysmon.sample(disks, battery)
         for w in self.widgets:

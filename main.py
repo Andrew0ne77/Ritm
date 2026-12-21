@@ -43,15 +43,18 @@ def selftest(report_path):
         import PIL.Image  # noqa: F401
         import psutil
         import pystray  # noqa: F401
+        from ritm import weather
+        checks["weather_icons"] = all(len(weather.icon_png(k, 32)) > 100 for k in ("clear", "rain", "snow", "drop"))
         checks["dependencies"] = psutil.cpu_count() is not None
 
         from ritm.app import RhythmApp
         app = RhythmApp(start_hidden=True)
         app.root.report_callback_exception = lambda *a: errors.append("".join(traceback.format_exception(*a)))
         app.clear_widgets()
-        for t in ("clock", "system", "disks", "power", "comfy"):
+        for t in ("clock", "weather", "system", "net", "disks", "power", "comfy"):
             app._create({"type": t})
-        checks["widgets_created"] = sorted(w.TYPE for w in app.widgets) == ["clock", "comfy", "disks", "power", "system"]
+        checks["widgets_created"] = sorted(w.TYPE for w in app.widgets) == [
+            "clock", "comfy", "disks", "net", "power", "system", "weather"]
 
         def run_checks():
             try:

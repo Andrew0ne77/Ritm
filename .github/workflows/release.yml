@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Version "${{ steps.version.outputs.version }}"
 
-      - name: Проверка интерфейса (gui_interact, gui_global, gui_disks)
+      - name: Проверка интерфейса (gui_interact, gui_global, gui_disks, gui_weather)
         shell: pwsh
         run: |
           $py = ".\.venv\Scripts\python.exe"
@@ -71,6 +71,18 @@ jobs:
           $env:RITM_SHOTS = "$PWD\shots"
           & $py -m tests.gui_disks
           if ($LASTEXITCODE -ne 0) { throw "Проверка виджета «Диски» не пройдена" }
+          & $py -m tests.gui_weather
+          if ($LASTEXITCODE -ne 0) { throw "Проверка погоды и сети не пройдена" }
+
+      - name: Погода на живых данных (сбой сервиса сборку не останавливает)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $py = ".\.venv\Scripts\python.exe"
+          $base = (& $py -c "import sys; print(sys.base_prefix)").Trim()
+          if (Test-Path "$base\tcl\tcl8.6") { $env:TCL_LIBRARY = "$base\tcl\tcl8.6"; $env:TK_LIBRARY = "$base\tcl\tk8.6" }
+          $env:PYTHONIOENCODING = "utf-8"
+          & $py -m tests.gui_weather --live
 
       - name: Сохранить снимки интерфейса
         if: always()

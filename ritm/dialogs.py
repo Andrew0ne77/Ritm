@@ -6,7 +6,7 @@ import webbrowser
 from datetime import date, timedelta
 from tkinter import filedialog, ttk
 
-from . import outage_ua, power, storage, theme, ui
+from . import outage_ua, power, storage, theme, ui, weather
 from .theme import UI, px
 
 
@@ -213,6 +213,8 @@ class SettingsDialog(_Dialog):
                              "Новые диски и флешки появятся сами")
             for v, name in choices:
                 toggles[v] = self.row(card, name, lambda p, v=v: ui.Toggle(p, cur is None or v in cur, one))
+        elif kind == "city":
+            self._city_row(card, spec[1])
         elif kind == "entry":
             _, key, text = spec
 
@@ -233,6 +235,85 @@ class SettingsDialog(_Dialog):
             r = tk.Frame(card, bg=UI.surface)
             r.pack(fill="x", pady=px(5))
             ui.Button(r, text, getattr(w, method), "secondary").pack(anchor="w")
+
+    def _city_row(self, card, text):
+        """Выбор города: поиск по названию в фоне, затем щелчок по нужному варианту."""
+        w = self.w
+
+        def full(c):
+            return c["name"] + (f", {c['region']}" if c.get("region") else "")
+        current = ui.label(card, f"{text}: {full(w.o['city'])}", size=10, wraplength=px(330), justify="left")
+        current.pack(anchor="w", pady=(px(5), px(4)))
+        r = tk.Frame(card, bg=UI.surface)
+        r.pack(fill="x")
+        entry = self.city_entry = ui.Entry(r, "", width=24)
+        entry.pack(side="left", fill="x", expand=True, ipady=px(2))
+        status = self.city_status = ui.label(card, "Введите название и нажмите «Найти». Данные: Open-Meteo.com",
+                                             "faint", 8, wraplength=px(330), justify="left")
+        status.pack(anchor="w", pady=(px(4), 0))
+        box = self.city_results = tk.Frame(card, bg=UI.surface)
+        box.pack(fill="x")
+        found = {"n": 0, "result": None}
+
+        def resize():
+            self.geometry("")
+            ui.center_on(self, self.app.root if self.app.root.winfo_viewable() else None)
+
+        def clear():
+            for ch in box.winfo_children():
+                ch.destroy()
+            box.configure(height=1)
+
+        def choose(c):
+            clear()
+            entry.set("")
+            current.configure(text=f"{text}: {full(c)}")
+            status.configure(text="Город выбран")
+            w.set_city(c)
+            resize()
+
+        def poll(n):
+            if not self.winfo_exists() or n != found["n"]:
+                return
+            if found["result"] is None:
+                self.after(120, lambda: poll(n))
+                return
+            cities, error = found["result"]
+            if error:
+                status.configure(text=f"Не получилось: {error}")
+            elif not cities:
+                status.configure(text="Ничего не нашлось — проверьте название")
+            else:
+                status.configure(text="Выберите свой:")
+                for c in cities:
+                    ui.Button(box, full(c), lambda c=c: choose(c), size=9, padx=10, pady=4).pack(
+                        fill="x", pady=(px(4), 0))
+            resize()
+
+        def find(_e=None):
+            q = entry.get().strip()
+            if len(q) < 2:
+                status.configure(text="Введите хотя бы две буквы")
+                return "break"
+            clear()
+            status.configure(text="Ищем…")
+            found["n"] += 1
+            found["result"] = None
+            n = found["n"]
+
+            def run():
+                try:
+                    res = (weather.search(q), "")
+                except Exception as e:
+                    res = ([], str(e)[:120])
+                if n == found["n"]:
+                    found["result"] = res
+            threading.Thread(target=run, daemon=True).start()
+            poll(n)
+            return "break"
+        entry.bind("<Return>", find)
+        self.city_find = find
+        ui.Button(r, "Найти", find, size=9, padx=12, pady=4).pack(side="right", padx=(px(8), 0))
 
     def _apply_title(self, _e=None):
         t = self.title_entry.get().strip() or self.w.NAME
