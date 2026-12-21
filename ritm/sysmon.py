@@ -32,6 +32,23 @@ def list_drives():
     return res or ["C:\\"]
 
 
+def volume_label(path):
+    """Метка тома («Windows», «Игры») или пустая строка."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(261)
+        root = path if path.endswith("\\") else path + "\\"
+        if ctypes.windll.kernel32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0):
+            return buf.value
+    except (AttributeError, OSError):
+        pass
+    return ""
+
+
+def drive_name(path):
+    return path.rstrip("\\") or path
+
+
 class SystemMonitor:
     HISTORY = 60
 

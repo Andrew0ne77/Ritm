@@ -49,9 +49,9 @@ def selftest(report_path):
         app = RhythmApp(start_hidden=True)
         app.root.report_callback_exception = lambda *a: errors.append("".join(traceback.format_exception(*a)))
         app.clear_widgets()
-        for t in ("clock", "system", "power", "comfy"):
+        for t in ("clock", "system", "disks", "power", "comfy"):
             app._create({"type": t})
-        checks["widgets_created"] = sorted(w.TYPE for w in app.widgets) == ["clock", "comfy", "power", "system"]
+        checks["widgets_created"] = sorted(w.TYPE for w in app.widgets) == ["clock", "comfy", "disks", "power", "system"]
 
         def run_checks():
             try:

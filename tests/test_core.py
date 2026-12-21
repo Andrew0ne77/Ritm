@@ -281,6 +281,16 @@ class OutageUaTests(unittest.TestCase):
             power.schedule_from_json(self.raw(), "1.1")
 
 
+class DisksTests(unittest.TestCase):
+    def test_drive_name(self):
+        self.assertEqual(sysmon.drive_name("C:\\"), "C:")
+        self.assertIsInstance(sysmon.volume_label("C:\\"), str)
+        self.assertEqual(sysmon.volume_label("нет такого диска"), "")
+
+    def test_layout_keeps_disks_widget(self):
+        self.assertEqual(len(storage.normalize_widgets([{"type": "disks", "opts": {"disks": ["D:\\"]}}])), 1)
+
+
 class GameModeTests(unittest.TestCase):
     def test_fullscreen_rect(self):
         from ritm import winutil

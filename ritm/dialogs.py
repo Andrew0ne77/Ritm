@@ -186,6 +186,33 @@ class SettingsDialog(_Dialog):
                 cb.bind("<<ComboboxSelected>>", lambda e: w.set_opt(key, cb.get()))
                 return cb
             self.row(card, text, make)
+        elif kind == "multi":  # несколько значений: None в настройке = «все»
+            _, key, text, choices_fn = spec
+            choices = choices_fn()
+            known = [v for v, _ in choices]
+            cur = w.o.get(key)
+            choices += [(v, f"{v.rstrip(chr(92))} · не подключён") for v in cur or [] if v not in known]
+            ui.label(card, text, "muted", 9).pack(anchor="w", pady=(px(5), 0))
+            toggles = {}
+
+            def commit_multi(_v=None):
+                on = [v for v, t in toggles.items() if t.value]
+                w.set_opt(key, None if all_t.value and set(on) >= set(known) else on)
+
+            def set_all(v):
+                if v:
+                    for t in toggles.values():
+                        t.set(True)
+                w.set_opt(key, None if v else [x for x, t in toggles.items() if t.value])
+
+            def one(v):
+                if not v:
+                    all_t.set(False)  # выбор вручную отменяет «все»
+                commit_multi()
+            all_t = self.row(card, "Все диски", lambda p: ui.Toggle(p, cur is None, set_all),
+                             "Новые диски и флешки появятся сами")
+            for v, name in choices:
+                toggles[v] = self.row(card, name, lambda p, v=v: ui.Toggle(p, cur is None or v in cur, one))
         elif kind == "entry":
             _, key, text = spec
 

@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Version "${{ steps.version.outputs.version }}"
 
-      - name: Проверка интерфейса (gui_interact, gui_global)
+      - name: Проверка интерфейса (gui_interact, gui_global, gui_disks)
         shell: pwsh
         run: |
           $py = ".\.venv\Scripts\python.exe"
@@ -68,6 +68,18 @@ jobs:
           $env:RITM_SKIP_FULLSCREEN = "1"
           & $py -m tests.gui_global
           if ($LASTEXITCODE -ne 0) { throw "Проверка глобального управления не пройдена" }
+          $env:RITM_SHOTS = "$PWD\shots"
+          & $py -m tests.gui_disks
+          if ($LASTEXITCODE -ne 0) { throw "Проверка виджета «Диски» не пройдена" }
+
+      - name: Сохранить снимки интерфейса
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Самопроверка собранного EXE
         shell: pwsh

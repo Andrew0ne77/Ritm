@@ -9,6 +9,7 @@ from tkinter import messagebox
 
 from . import APP_ID, APP_NAME, VERSION, outage_ua, storage, theme, ui, winutil
 from .comfy import ComfyHub
+from .desktop import DesktopKeeper
 from .dialogs import ScheduleEditor, SettingsDialog
 from .sysmon import SystemMonitor
 from .theme import UI, px
@@ -163,6 +164,8 @@ class RhythmApp:
         if not hidden:
             self.show_main()
         self._tick()
+        self.desktop = DesktopKeeper()
+        self._keep_on_desktop()
 
     # ================================================================ UI
     def _build_ui(self):
@@ -715,6 +718,16 @@ class RhythmApp:
         delay = 1000 - int((time.time() % 1) * 1000) + 8
         self._tick_job = self.root.after(delay, self._tick)
 
+    def _keep_on_desktop(self):
+        """После «Свернуть все окна» виджеты должны остаться на рабочем столе (см. desktop.py)."""
+        if self.quitting:
+            return
+        try:
+            self.desktop.update([w.hwnd for w in self.widgets if w.shown and w.hwnd and not w.eff_topmost])
+        except Exception as e:
+            print("desktop error:", repr(e), file=sys.stderr)
+        self.root.after(150, self._keep_on_desktop)
+
     def _do_tick(self):
         now = datetime.now()
         self._poll_game_mode()
@@ -726,6 +739,9 @@ class RhythmApp:
                 if w.o.get("disk"):
                     disks.add(w.o.get("disk_path") or "C:\\")
                 battery = battery or w.o.get("battery")
+            elif w.TYPE == "disks":
+                need_sys = True
+                disks.update(w.paths())
         if need_sys:
             self.sysmon.sample(disks, battery)
         for w in self.widgets:

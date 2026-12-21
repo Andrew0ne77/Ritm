@@ -737,6 +737,127 @@ class SystemWidget(BaseWidget):
 
 
 # =============================================================================
+class DisksWidget(BaseWidget):
+    """Свободное место на нескольких дисках. disks=None — все подключённые, иначе список выбранных."""
+    TYPE = "disks"
+    NAME = "Диски"
+    SIZE = (320, 170)
+    MIN = (190, 80)
+    ROW = 34  # высота строки, при которой текст читается; под неё окно растёт само
+    OPTS = dict(disks=None, labels=True, total=True, rows=0)
+    SETTINGS = [
+        ("multi", "disks", "Какие диски показывать", lambda: DisksWidget.drive_choices()),
+        ("bool", "labels", "Показывать названия дисков"),
+        ("bool", "total", "Показывать общий объём"),
+    ]
+
+    @staticmethod
+    def drive_choices():
+        res = []
+        for d in sysmon.list_drives():
+            label = sysmon.volume_label(d)
+            res.append((d, sysmon.drive_name(d) + (f" · {label}" if label else "")))
+        return res
+
+    def on_create(self):
+        if self.o["disks"] is not None and not isinstance(self.o["disks"], list):
+            self.o["disks"] = None
+        self._drives, self._labels, self._scan_at = [], {}, 0.0
+        self._drawn = None
+        self._scan()
+        self._grow()
+
+    def _scan(self):
+        """Список подключённых дисков обновляется раз в 30 с: флешки появляются и исчезают сами."""
+        self._drives = sysmon.list_drives()
+        self._labels = {d: sysmon.volume_label(d) for d in self._drives}
+        self._scan_at = time.monotonic()
+
+    def paths(self):
+        chosen = self.o["disks"]
+        return list(self._drives) if chosen is None else [d for d in chosen if isinstance(d, str)]
+
+    def _grow(self):
+        """Если выбранные диски не помещаются — увеличиваем высоту (уменьшить её можно вручную)."""
+        head = 40 if self.cfg["show_title"] else 24
+        rows = len(self.paths())
+        if rows <= (self.o.get("rows") or 0):  # высоту под столько дисков уже подбирали — размер выбирает пользователь
+            return
+        self.o["rows"] = rows
+        need = int((head + 14 + rows * self.ROW * self.cfg["scale"]) * theme.S)
+        if self.cfg["h"] < need:
+            self.cfg["h"] = need
+            self.win.geometry(f"{self.cfg['w']}x{need}")
+
+    def on_opt_changed(self, key):
+        if key == "disks":
+            self._scan()
+            self._grow()
+
+    def draw(self, W, H):
+        cv = self.canvas
+        pad, top = self.header(W, H)
+        paths = self.paths()
+        self._drawn = (tuple(paths), tuple(self._labels.items()))
+        if not paths:
+            self.items["empty"] = cv.create_text(pad, top, text="Выберите диски в настройках виджета", anchor="nw",
+                                                 font=self.font("lbl", 12 * theme.S), fill=self.muted,
+                                                 width=W - 2 * pad)
+            return
+        rh = (H - top - pad) / len(paths)
+        fs = max(9, min(rh * 0.4, 14 * theme.S) * self.cfg["scale"])
+        lf, vf = self.font("lbl", fs), self.font("val", fs, "bold")
+        bt = max(3, min(rh * 0.16, 7 * theme.S))
+        self._left = {}
+        for i, d in enumerate(paths):
+            y = top + i * rh
+            label = self._labels.get(d, "") if self.o["labels"] else ""
+            self._left[i] = sysmon.drive_name(d) + (f"  {label}" if label else "")
+            self.items[f"l{i}"] = cv.create_text(pad, y, text=self._left[i], font=lf, fill=self.muted, anchor="nw")
+            self.items[f"v{i}"] = cv.create_text(W - pad, y, text="—", font=vf, fill=self.fg, anchor="ne")
+            self.bar(f"b{i}", pad + bt / 2, y + fs * 1.5 + bt / 2, W - pad - bt / 2, bt)
+
+    def _fit(self, text, max_w):
+        """Обрезает название диска многоточием, чтобы оно не наезжало на цифры."""
+        f = self.fonts["lbl"]
+        if f.measure(text) <= max_w:
+            return text
+        while len(text) > 2 and f.measure(text + "…") > max_w:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    def level_color(self, pct):
+        return self.status_color("danger" if pct >= 90 else "warn") if pct >= 75 else self.accent
+
+    def refresh(self, now):
+        if time.monotonic() - self._scan_at > 30:
+            self._scan()
+        paths = self.paths()
+        if self._drawn != (tuple(paths), tuple(self._labels.items())):
+            self._grow()
+            self.redraw()  # набор дисков изменился; redraw сам вызовет refresh
+            return
+        usage = (self.app.sysmon.data or {}).get("disks") or {}
+        W = self._size[0]
+        for i, d in enumerate(paths):
+            if d not in usage:
+                continue  # первый опрос ещё впереди
+            u = usage[d]
+            if u is None:
+                text, frac, col = "не подключён", 0, None
+            else:
+                text = f"своб. {sysmon.fmt_bytes(u.free)}"
+                if self.o["total"]:
+                    text += f" из {sysmon.fmt_bytes(u.total, 0)}"
+                frac, col = u.percent / 100, self.level_color(u.percent)
+            if (self.cache.get(f"v{i}") or {}).get("text") != text:
+                self.set(f"v{i}", text=text, fill=self.muted if u is None else self.fg)
+                room = W - 2 * max(8, self.canvas.coords(self.items[f"l{i}"])[0]) - self.fonts["val"].measure(text)
+                self.set(f"l{i}", text=self._fit(self._left[i], room - 8 * theme.S))
+            self.set_bar(f"b{i}", frac, col)
+
+
+# =============================================================================
 class PowerWidget(BaseWidget):
     TYPE = "power"
     NAME = "Отключения"
@@ -1303,10 +1424,11 @@ class ComfyWidget(BaseWidget):
         self.set_button_enabled("clear", q > 0)
 
 
-WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, SystemWidget, PowerWidget, ComfyWidget)}
+WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, SystemWidget, DisksWidget, PowerWidget, ComfyWidget)}
 TYPE_INFO = {
     "clock": ("clock", "Часы", "Время и дата"),
     "system": ("system", "Система", "ЦП, память, диск, сеть"),
+    "disks": ("disks", "Диски", "Место на выбранных дисках"),
     "power": ("power", "Отключения", "График и обратный отсчёт"),
     "comfy": ("comfy", "ComfyUI", "Прогресс и очередь"),
 }
