@@ -1,0 +1,5 @@
+# Единые окончания строк LF в репозитории и в рабочих копиях (в т.ч. на Windows)
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.exe binary
