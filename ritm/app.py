@@ -17,6 +17,19 @@ from .widgets import TYPE_INFO, WIDGET_TYPES
 SNAP = 14
 GAP = 10
 
+# Глобальное управление виджетами: (ключ настройки, (название, подсказка)).
+# Включённое глобальное значение важнее индивидуального, но индивидуальные настройки не перезаписываются.
+GLOBAL_ITEMS = [
+    ("g_topmost", ("Поверх всех окон", "Все виджеты отображаются поверх других приложений")),
+    ("g_locked", ("Закрепить все виджеты", "Запрещает перемещение и изменение размеров")),
+    ("g_clickthrough", ("Сквозные клики", "Клики проходят к окнам под виджетами. Выключить — здесь или в трее")),
+    ("g_game_mode", ("Игровой режим", "Скрывает виджеты, пока на их мониторе открыто полноэкранное приложение, "
+                                      "включая безрамочный режим")),
+    ("g_hidden", ("Скрыть все виджеты", "Временно убирает виджеты с экрана, ничего не удаляя")),
+]
+GLOBAL_NOTES = {"g_topmost": "поверх окон", "g_locked": "закреплены", "g_clickthrough": "сквозные клики",
+                "g_game_mode": "игровой режим", "g_hidden": "скрыты"}
+
 
 def resource_path(name):
     base = getattr(sys, "_MEIPASS", os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -45,12 +58,21 @@ class Tray:
             items = [I(p["name"], call(lambda n=p["name"]: app.load_profile(n))) for p in storage.list_profiles()]
             return items or [I("Профилей пока нет", None, enabled=False)]
 
+        def global_item(key):
+            text = dict(GLOBAL_ITEMS)[key][0]
+            return I(text, call(lambda: app.toggle_global(key)), checked=lambda item: bool(app.settings.get(key)))
+
         menu = M(
             I("Открыть «Ритм»", call(app.show_main), default=True),
-            I("Показать все виджеты", call(lambda: app.set_all_visible(True))),
-            I("Скрыть все виджеты", call(lambda: app.set_all_visible(False))),
-            I("Закрепить все", call(lambda: app.set_all_locked(True))),
-            I("Открепить все и отключить сквозные клики", call(app.unlock_all)),
+            M.SEPARATOR,
+            *(global_item(key) for key, _ in GLOBAL_ITEMS),
+            M.SEPARATOR,
+            I("Каждый виджет", M(
+                I("Показать все виджеты", call(lambda: app.set_all_visible(True))),
+                I("Скрыть все виджеты", call(lambda: app.set_all_visible(False))),
+                I("Закрепить все", call(lambda: app.set_all_locked(True))),
+                I("Открепить все и отключить сквозные клики", call(app.unlock_all)),
+            )),
             I("Профили", M(profiles_menu)),
             M.SEPARATOR,
             I("Выход", call(app.quit)),
@@ -78,6 +100,14 @@ class Tray:
                 pass
         return False
 
+    def update_menu(self):
+        """Обновить отметки глобальных переключателей в меню трея."""
+        if self.icon:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
+
     def stop(self):
         if self.icon:
             try:
@@ -99,6 +129,8 @@ class RhythmApp:
         self._toast_job = None
         self._tick_job = None
         self.quitting = False
+        self._game_rect = None  # монитор, занятый полноэкранным приложением (игровой режим)
+        self.tray = None
 
         winutil.set_dpi_awareness()
         self.root = tk.Tk()
@@ -222,6 +254,8 @@ class RhythmApp:
         ui.IconButton(bar, "view", lambda: self.set_all_visible(True), "Показать все").pack(side="right")
         ui.IconButton(bar, "unlock", self.unlock_all, "Открепить все, отключить сквозные клики").pack(side="right")
         ui.IconButton(bar, "lock", lambda: self.set_all_locked(True), "Закрепить все").pack(side="right")
+        self.global_note = ui.label(page, "", "accent", 8, justify="left")
+        self.global_note.pack(anchor="w")
         self.active = ui.ScrollFrame(page, bg=UI.bg)
         self.active.pack(fill="both", expand=True)
 
@@ -230,6 +264,9 @@ class RhythmApp:
         for ch in inner.winfo_children():
             ch.destroy()
         self.active_title.configure(text=f"НА РАБОЧЕМ СТОЛЕ · {len(self.widgets)}")
+        notes = [GLOBAL_NOTES[k] for k, _ in GLOBAL_ITEMS if self.settings.get(k)]
+        self.global_note.configure(text=("Глобально: " + ", ".join(notes) + " — меняется в «Настройках»")
+                                   if notes else "")
         if not self.widgets:
             ui.label(inner, "Пока пусто — добавьте виджет выше", "faint", 10).pack(pady=px(24))
         for w in self.widgets:
@@ -305,17 +342,11 @@ class RhythmApp:
             ui.Button(row, "Загрузить", lambda n=p["name"]: self.load_profile(n), size=9, padx=10, pady=3
                       ).pack(side="right", padx=px(6))
 
-    def _build_settings_page(self, page):
-        card = tk.Frame(page, bg=UI.surface, padx=px(14), pady=px(6), highlightthickness=1,
+    def _toggle_card(self, parent, items, command, store):
+        """Карточка с переключателями в стиле страницы настроек: items = [(ключ, название, подсказка)]."""
+        card = tk.Frame(parent, bg=UI.surface, padx=px(14), pady=px(6), highlightthickness=1,
                         highlightbackground=UI.border)
         card.pack(fill="x")
-        self.setting_toggles = {}
-        items = [
-            ("autostart", "Запускать вместе с Windows", None),
-            ("start_hidden", "Запускать свёрнутым в трей", "Главное окно не открывается — виджеты сразу на месте"),
-            ("notifications", "Уведомления", "Отключения света, завершение генерации ComfyUI"),
-            ("snap", "Прилипание к краям", "Виджеты притягиваются к краям экрана и друг к другу"),
-        ]
         for key, text, hint in items:
             r = tk.Frame(card, bg=UI.surface)
             r.pack(fill="x", pady=px(6))
@@ -323,21 +354,49 @@ class RhythmApp:
             left.pack(side="left", fill="x", expand=True)
             ui.label(left, text, size=10).pack(anchor="w")
             if hint:
-                ui.label(left, hint, "faint", 8).pack(anchor="w")
-            t = ui.Toggle(r, self.settings.get(key), lambda v, k=key: self.set_setting(k, v))
-            t.pack(side="right")
-            self.setting_toggles[key] = t
-        f = tk.Frame(page, bg=UI.bg)
+                ui.label(left, hint, "faint", 8, wraplength=px(310), justify="left").pack(anchor="w")
+            t = ui.Toggle(r, self.settings.get(key), lambda v, k=key: command(k, v))
+            t.pack(side="right", padx=(px(10), 0))
+            store[key] = t
+        return card
+
+    def _build_settings_page(self, page):
+        f2 = tk.Frame(page, bg=UI.bg)
+        f2.pack(fill="x", side="bottom", pady=px(8))
+        ui.Button(f2, "Выйти из программы", self.quit, "danger").pack(side="right")
+        scroll = ui.ScrollFrame(page, bg=UI.bg)
+        scroll.pack(fill="both", expand=True)
+        body = scroll.inner
+
+        ui.label(body, "ГЛОБАЛЬНОЕ УПРАВЛЕНИЕ ВИДЖЕТАМИ", "muted", 9, "bold").pack(anchor="w", pady=(0, px(2)))
+        ui.label(body, "Действует на все виджеты, в том числе новые, и важнее их собственных настроек. "
+                       "После выключения у виджетов снова работают их собственные настройки.",
+                 "faint", 8, wraplength=px(400), justify="left").pack(anchor="w", pady=(0, px(6)))
+        self.global_toggles = {}
+        self._toggle_card(body, [(k, t, h) for k, (t, h) in GLOBAL_ITEMS], self.set_global, self.global_toggles)
+
+        ui.label(body, "ПРОГРАММА", "muted", 9, "bold").pack(anchor="w", pady=(px(16), px(6)))
+        self.setting_toggles = {}
+        items = [
+            ("autostart", "Запускать вместе с Windows", None),
+            ("start_hidden", "Запускать свёрнутым в трей", "Главное окно не открывается — виджеты сразу на месте"),
+            ("notifications", "Уведомления", "Отключения света, завершение генерации ComfyUI"),
+            ("snap", "Прилипание к краям", "Виджеты притягиваются к краям экрана и друг к другу"),
+        ]
+        self._toggle_card(body, items, self.set_setting, self.setting_toggles)
+        f = tk.Frame(body, bg=UI.bg)
         f.pack(fill="x", pady=px(12))
         ui.Button(f, "Папка данных", lambda: os.startfile(storage.DATA_DIR) if hasattr(os, "startfile") else None
                   ).pack(side="left")
         ui.Button(f, "Проверить уведомление",
                   lambda: self.notify(APP_NAME, "Уведомления работают", force=True)).pack(side="left", padx=px(6))
-        ui.label(page, f"{APP_NAME} {VERSION}\nДанные: {storage.DATA_DIR}", "faint", 8, justify="left"
+        ui.label(body, f"{APP_NAME} {VERSION}\nДанные: {storage.DATA_DIR}", "faint", 8, justify="left"
                  ).pack(anchor="w", pady=(px(8), 0))
-        f2 = tk.Frame(page, bg=UI.bg)
-        f2.pack(fill="x", side="bottom", pady=px(8))
-        ui.Button(f2, "Выйти из программы", self.quit, "danger").pack(side="right")
+        stack = [body]  # колесо мыши над любой частью страницы
+        while stack:
+            w = stack.pop()
+            scroll.bind_all_wheel(w)
+            stack.extend(w.winfo_children())
 
     def set_setting(self, key, value):
         if key == "autostart":
@@ -349,6 +408,52 @@ class RhythmApp:
                 return
         self.settings[key] = value
         self.schedule_save()
+
+    # ================================================================ глобальное управление
+    def set_global(self, key, value):
+        """Глобальная настройка: применяется сразу ко всем виджетам, cfg виджетов не меняется."""
+        value = bool(value)
+        self.settings[key] = value
+        if key == "g_game_mode" and not value:
+            self._game_rect = None
+        for w in self.widgets:
+            w.on_global_changed(key)
+        if key in ("g_hidden", "g_game_mode"):
+            self.sync_visibility()
+        t = getattr(self, "global_toggles", {}).get(key)
+        if t is not None and t.value != value:
+            t.set(value)
+        if self.tray:
+            self.tray.update_menu()
+        self.refresh_lists()
+        self.schedule_save()
+        text = dict(GLOBAL_ITEMS)[key][0]
+        self.show_toast(f"{text}: {'включено' if value else 'выключено'} для всех виджетов")
+
+    def toggle_global(self, key):
+        self.set_global(key, not self.settings.get(key))
+
+    def widget_allowed(self, w):
+        """Можно ли сейчас показывать виджет (глобальное скрытие, игровой режим)."""
+        if self.settings.get("g_hidden"):
+            return False
+        g = self._game_rect
+        if g is not None:
+            c = w.cfg
+            x, y, ww, hh = c["x"] or 0, c["y"] or 0, c["w"] or 0, c["h"] or 0
+            if x < g[2] and g[0] < x + ww and y < g[3] and g[1] < y + hh:
+                return False  # виджет на мониторе с полноэкранным приложением
+        return True
+
+    def sync_visibility(self):
+        for w in self.widgets:
+            w.sync_visibility()
+
+    def _poll_game_mode(self):
+        rect = winutil.foreground_fullscreen_monitor() if self.settings.get("g_game_mode") else None
+        if rect != self._game_rect:
+            self._game_rect = rect
+            self.sync_visibility()
 
     def show_toast(self, text, ms=2600):
         self.toast.configure(text=text, fg=UI.text)
@@ -436,6 +541,8 @@ class RhythmApp:
         for w in self.widgets:
             if w.cfg["visible"] != visible:
                 w.show() if visible else w.hide()
+        if visible and self.settings.get("g_hidden"):
+            self.set_global("g_hidden", False)  # «Показать все» снимает и глобальное скрытие
         self.refresh_lists()
         self.schedule_save()
 
@@ -452,7 +559,7 @@ class RhythmApp:
             w.cfg["locked"] = False
             if w.cfg["clickthrough"]:
                 w.cfg["clickthrough"] = False
-                if w.cfg["visible"]:
+                if w.shown:
                     w.apply_style()
             w.redraw()
         self.refresh_lists()
@@ -494,7 +601,7 @@ class RhythmApp:
         x, y = r - w - px(24), t + px(24)
         taken = {(wd.cfg["x"], wd.cfg["y"]) for wd in self.widgets}
         for _ in range(40):
-            if (x, y) not in taken and not any(self._overlaps(x, y, w, h, wd) for wd in self.widgets if wd.cfg["visible"]):
+            if (x, y) not in taken and not any(self._overlaps(x, y, w, h, wd) for wd in self.widgets if wd.shown):
                 break
             y += px(30)
             if y + h > b:
@@ -518,7 +625,7 @@ class RhythmApp:
         xs = [l, r - w]
         ys = [t, b - h]
         for o in self.widgets:
-            if o is widget or not o.cfg["visible"]:
+            if o is widget or not o.shown:
                 continue
             ox, oy, ow, oh = o.cfg["x"], o.cfg["y"], o.cfg["w"], o.cfg["h"]
             near_y = y < oy + oh + th and oy < y + h + th  # полосы по вертикали пересекаются
@@ -610,7 +717,8 @@ class RhythmApp:
 
     def _do_tick(self):
         now = datetime.now()
-        visible = [w for w in self.widgets if w.cfg["visible"]]
+        self._poll_game_mode()
+        visible = [w for w in self.widgets if w.shown]
         disks, battery, need_sys = set(), False, False
         for w in visible:
             if w.TYPE == "system":
@@ -623,7 +731,7 @@ class RhythmApp:
         for w in self.widgets:
             if w.TYPE == "power":
                 w.poll_source()
-                if not w.cfg["visible"]:
+                if not w.shown:
                     w.refresh(now)  # уведомления работают и у скрытых виджетов
         for w in visible:
             w.refresh(now)

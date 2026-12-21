@@ -48,6 +48,14 @@ if IS_WIN:
     user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
     user32.MonitorFromRect.restype = wintypes.HANDLE
     user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    for _fn in (user32.IsWindowVisible, user32.IsIconic, user32.IsZoomed):
+        _fn.argtypes = [wintypes.HWND]
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
     if dwmapi:
@@ -144,6 +152,59 @@ def rect_visible(x, y, w, h):
     if r.right <= r.left or r.bottom <= r.top:
         r = wintypes.RECT(int(x), int(y), int(x + w), int(y + h))
     return bool(user32.MonitorFromRect(ctypes.byref(r), MONITOR_DEFAULTTONULL))
+
+
+# --- игровой режим: полноэкранное окно переднего плана -----------------------------------------
+GWL_STYLE = -16
+WS_CAPTION = 0x00C00000
+# рабочий стол и панель задач на весь экран, но это не «полноэкранное приложение»
+_SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+def is_fullscreen_rect(win_rect, mon_rect, zoomed=False, has_caption=False):
+    """Окно закрывает монитор целиком? Обычное развёрнутое окно с заголовком полноэкранным не считается
+    (при автоскрытии панели задач оно тоже занимает весь монитор)."""
+    l, t, r, b = win_rect
+    ml, mt, mr, mb = mon_rect
+    if not (l <= ml and t <= mt and r >= mr and b >= mb):
+        return False
+    return not (zoomed and has_caption)
+
+
+def foreground_fullscreen_monitor():
+    """Прямоугольник монитора, который занят полноэкранным окном переднего плана (игра, видео,
+    презентация — в т.ч. безрамочный полноэкранный режим), или None."""
+    if not IS_WIN:
+        return None
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return None
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value == os.getpid():  # наши собственные окна
+            return None
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value in _SHELL_CLASSES:
+            return None
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return None
+        mon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+            return None
+        m = info.rcMonitor
+        mon_rect = (m.left, m.top, m.right, m.bottom)
+        style = _GetWL(hwnd, GWL_STYLE)
+        if is_fullscreen_rect((rect.left, rect.top, rect.right, rect.bottom), mon_rect,
+                              bool(user32.IsZoomed(hwnd)), (style & WS_CAPTION) == WS_CAPTION):
+            return mon_rect
+    except Exception:
+        pass
+    return None
 
 
 _mutex = None

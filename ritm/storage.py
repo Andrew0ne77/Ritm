@@ -17,6 +17,12 @@ DEFAULT_SETTINGS = {
     "start_hidden": False,
     "notifications": True,
     "snap": True,
+    # глобальное управление виджетами: важнее индивидуальных настроек, но не перезаписывает их
+    "g_topmost": False,
+    "g_locked": False,
+    "g_clickthrough": False,
+    "g_game_mode": False,
+    "g_hidden": False,
 }
 
 

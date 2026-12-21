@@ -121,12 +121,16 @@ class SettingsDialog(_Dialog):
 
         # --- поведение
         card = self.section("ПОВЕДЕНИЕ")
-        self.row(card, "Поверх всех окон", lambda p: ui.Toggle(p, c["topmost"], lambda v: widget.set_common("topmost", v)))
+        g = app.settings
+        over = " Сейчас включено глобально в «Настройках» — эта настройка вернётся, когда глобальную выключат."
+        self.row(card, "Поверх всех окон", lambda p: ui.Toggle(p, c["topmost"], lambda v: widget.set_common("topmost", v)),
+                 over.strip() if g.get("g_topmost") else None)
         self.row(card, "Закрепить на месте", lambda p: ui.Toggle(p, c["locked"], lambda v: widget.set_common("locked", v)),
-                 "Запрещает перетаскивание и изменение размера")
+                 "Запрещает перетаскивание и изменение размера." + (over if g.get("g_locked") else ""))
         self.row(card, "Сквозные клики",
                  lambda p: ui.Toggle(p, c["clickthrough"], lambda v: widget.set_common("clickthrough", v)),
-                 "Виджет не мешает работе мыши. Отключить можно в главном окне или в меню трея")
+                 "Виджет не мешает работе мыши. Отключить можно в главном окне или в меню трея."
+                 + (over if g.get("g_clickthrough") else ""))
 
         # --- специфичные
         if widget.SETTINGS:

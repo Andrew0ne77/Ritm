@@ -54,7 +54,7 @@ jobs:
         shell: pwsh
         run: .\build.ps1 -Version "${{ steps.version.outputs.version }}"
 
-      - name: Проверка интерфейса (gui_interact)
+      - name: Проверка интерфейса (gui_interact, gui_global)
         shell: pwsh
         run: |
           $py = ".\.venv\Scripts\python.exe"
@@ -64,6 +64,10 @@ jobs:
           $env:PYTHONIOENCODING = "utf-8"
           & $py -m tests.gui_interact
           if ($LASTEXITCODE -ne 0) { throw "Проверка интерфейса не пройдена" }
+          # глобальное управление виджетами; полноэкранные окна на раннере не открываем
+          $env:RITM_SKIP_FULLSCREEN = "1"
+          & $py -m tests.gui_global
+          if ($LASTEXITCODE -ne 0) { throw "Проверка глобального управления не пройдена" }
 
       - name: Самопроверка собранного EXE
         shell: pwsh

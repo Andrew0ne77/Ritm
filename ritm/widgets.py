@@ -24,7 +24,7 @@ WEEKDAYS = ["понедельник", "вторник", "среда", "четв�
 COMMON_DEFAULTS = dict(
     id="", type="", x=None, y=None, w=None, h=None, title="", show_title=True,
     bg="#1c1d22", fg="#f2f3f5", accent="#7c9cff", alpha=0.94, scale=1.0,
-    topmost=True, locked=False, clickthrough=False, visible=True,
+    topmost=False, locked=False, clickthrough=False, visible=True,
 )
 STYLE_KEYS = {"alpha", "topmost", "clickthrough"}
 GRIP = 16
@@ -65,6 +65,9 @@ class BaseWidget:
         self._size = (0, 0)
         self._redraw_job = None
         self.hwnd = None
+        # cfg["visible"] — желание пользователя; shown — виджет действительно на экране
+        # (его может временно убрать глобальное «Скрыть все» или игровой режим)
+        self.shown = False
 
         self.win = tk.Toplevel(app.root)
         self.win.withdraw()
@@ -85,8 +88,7 @@ class BaseWidget:
         cv.bind("<Configure>", self._configure)
         self._place_initial()
         self.on_create()
-        if c["visible"]:
-            self.show()
+        self.sync_visibility()
 
     # ------------------------------------------------------------ жизненный цикл
     def on_create(self):
@@ -124,7 +126,7 @@ class BaseWidget:
         self.win.geometry(f"{w}x{h}+{x}+{y}")
 
     def remember_geometry(self):
-        if self.destroyed or not self.cfg["visible"]:
+        if self.destroyed or not self.shown:
             return
         try:
             self.win.update_idletasks()
@@ -135,25 +137,64 @@ class BaseWidget:
 
     def show(self):
         self.cfg["visible"] = True
-        self.win.deiconify()
-        self.win.geometry(f"{self.cfg['w']}x{self.cfg['h']}+{self.cfg['x']}+{self.cfg['y']}")
-        self.win.update_idletasks()
-        self.apply_style()
-        self.redraw()
+        self.sync_visibility()
 
     def hide(self):
         self.remember_geometry()
         self.cfg["visible"] = False
-        self.win.withdraw()
+        self.sync_visibility()
+
+    def sync_visibility(self):
+        """Показывает или убирает окно по cfg["visible"] и глобальным правилам программы."""
+        if self.destroyed:
+            return
+        want = bool(self.cfg["visible"]) and self.app.widget_allowed(self)
+        if want == self.shown:
+            return
+        if want:
+            self.shown = True
+            self.win.deiconify()
+            self.win.geometry(f"{self.cfg['w']}x{self.cfg['h']}+{self.cfg['x']}+{self.cfg['y']}")
+            self.win.update_idletasks()
+            self.apply_style()
+            self.redraw()
+        else:
+            self.remember_geometry()
+            self.shown = False
+            self.win.withdraw()
+
+    # действующие значения: глобальное включение важнее, индивидуальное при этом не меняется
+    @property
+    def eff_topmost(self):
+        return bool(self.cfg["topmost"] or self.app.settings.get("g_topmost"))
+
+    @property
+    def eff_locked(self):
+        return bool(self.cfg["locked"] or self.app.settings.get("g_locked"))
+
+    @property
+    def eff_clickthrough(self):
+        return bool(self.cfg["clickthrough"] or self.app.settings.get("g_clickthrough"))
+
+    def on_global_changed(self, key):
+        """Глобальная настройка изменилась — применяем без перерисовки там, где можно."""
+        if key in ("g_topmost", "g_clickthrough"):
+            if self.shown:
+                self.apply_style()
+        elif key == "g_locked":
+            if self.drag and self.drag[0] in ("move", "resize") and self.eff_locked:
+                self.drag = None
+            self._update_cursor(None)
+            self._draw_grip()
 
     def apply_style(self):
         c = self.cfg
         self.win.configure(bg=c["bg"])
         self.canvas.configure(bg=c["bg"])
-        self.win.attributes("-topmost", bool(c["topmost"]))
+        self.win.attributes("-topmost", self.eff_topmost)
         if winutil.IS_WIN:
             self.hwnd = winutil.hwnd_of(self.win)
-            winutil.style_widget_window(self.hwnd, c["alpha"], c["clickthrough"])
+            winutil.style_widget_window(self.hwnd, c["alpha"], self.eff_clickthrough)
             winutil.round_corners(self.hwnd)
             winutil.border_color(self.hwnd, blend(c["bg"], c["fg"], 0.14))
         else:
@@ -317,7 +358,7 @@ class BaseWidget:
 
     def redraw(self):
         self._redraw_job = None
-        if self.destroyed or not self.cfg["visible"]:
+        if self.destroyed or not self.shown:
             return
         W, H = self.canvas.winfo_width(), self.canvas.winfo_height()
         if W < 20 or H < 20:
@@ -341,7 +382,7 @@ class BaseWidget:
     def _draw_grip(self):
         cv = self.canvas
         cv.delete("grip")
-        if not self.hover or self.cfg["locked"]:
+        if not self.hover or self.eff_locked:
             return
         W, H = self._size
         g = GRIP * theme.S
@@ -370,7 +411,7 @@ class BaseWidget:
             if fill:
                 self.canvas.itemconfigure(self.items["btnbg:" + btn], fill=blend(fill, self.fg, 0.15))
             return
-        if self.cfg["locked"]:
+        if self.eff_locked:
             self.drag = None
             return
         if self._in_grip(e.x, e.y):
@@ -422,10 +463,10 @@ class BaseWidget:
 
     def _update_cursor(self, e):
         if e is None:
-            cur = "arrow" if self.cfg["locked"] else "fleur"
+            cur = "arrow" if self.eff_locked else "fleur"
         elif self._btn_at():
             cur = "hand2"
-        elif self.cfg["locked"]:
+        elif self.eff_locked:
             cur = "arrow"
         elif self._in_grip(e.x, e.y):
             cur = "size_nw_se"
@@ -450,7 +491,7 @@ class BaseWidget:
         self._draw_grip()
 
     def _configure(self, e):
-        if (e.width, e.height) != self._size and self.cfg["visible"] and e.width > 1:
+        if (e.width, e.height) != self._size and self.shown and e.width > 1:
             if not self.drag:
                 self.cfg.update(w=e.width, h=e.height)
             if self._redraw_job:
@@ -469,11 +510,17 @@ class BaseWidget:
         for lbl, cmd in self.extra_menu():
             m.add_command(label=lbl, command=cmd)
         m.add_separator()
-        top = tk.BooleanVar(value=c["topmost"])
-        lock = tk.BooleanVar(value=c["locked"])
+        top = tk.BooleanVar(value=self.eff_topmost)
+        lock = tk.BooleanVar(value=self.eff_locked)
         title = tk.BooleanVar(value=c["show_title"])
-        m.add_checkbutton(label="Поверх всех окон", variable=top, command=lambda: self.set_common("topmost", top.get()))
-        m.add_checkbutton(label="Закрепить на месте", variable=lock, command=lambda: self.set_common("locked", lock.get()))
+        g = self.app.settings
+        # при глобальном включении пункт показывает действующее состояние и недоступен
+        m.add_checkbutton(label="Поверх всех окон" + (" (глобально)" if g.get("g_topmost") else ""),
+                          variable=top, state="disabled" if g.get("g_topmost") else "normal",
+                          command=lambda: self.set_common("topmost", top.get()))
+        m.add_checkbutton(label="Закрепить на месте" + (" (глобально)" if g.get("g_locked") else ""),
+                          variable=lock, state="disabled" if g.get("g_locked") else "normal",
+                          command=lambda: self.set_common("locked", lock.get()))
         m.add_checkbutton(label="Показывать заголовок", variable=title,
                           command=lambda: self.set_common("show_title", title.get()))
         am = tk.Menu(m, tearoff=0, bg=UI.surface, fg=UI.text, activebackground=UI.accent, selectcolor=UI.text)

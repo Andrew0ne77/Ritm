@@ -281,6 +281,25 @@ class OutageUaTests(unittest.TestCase):
             power.schedule_from_json(self.raw(), "1.1")
 
 
+class GameModeTests(unittest.TestCase):
+    def test_fullscreen_rect(self):
+        from ritm import winutil
+        mon = (0, 0, 1920, 1080)
+        self.assertTrue(winutil.is_fullscreen_rect((0, 0, 1920, 1080), mon))                 # безрамочное
+        self.assertTrue(winutil.is_fullscreen_rect((-8, -8, 1928, 1088), mon))               # с запасом
+        self.assertFalse(winutil.is_fullscreen_rect((0, 0, 1920, 1040), mon))                # над панелью задач
+        self.assertFalse(winutil.is_fullscreen_rect((100, 100, 900, 700), mon))
+        self.assertFalse(winutil.is_fullscreen_rect((-8, -8, 1928, 1088), mon, zoomed=True, has_caption=True))
+        self.assertTrue(winutil.is_fullscreen_rect((0, 0, 1920, 1080), mon, zoomed=True, has_caption=False))
+        self.assertTrue(winutil.is_fullscreen_rect((1920, 0, 4480, 1440), (1920, 0, 4480, 1440)))  # второй монитор
+
+    def test_global_defaults(self):
+        for k in ("g_topmost", "g_locked", "g_clickthrough", "g_game_mode", "g_hidden"):
+            self.assertIs(storage.DEFAULT_SETTINGS[k], False)
+        from ritm import widgets
+        self.assertFalse(widgets.COMMON_DEFAULTS["topmost"])  # новые виджеты не поверх окон
+
+
 class SysmonTests(unittest.TestCase):
     def test_sample(self):
         m = sysmon.SystemMonitor()
