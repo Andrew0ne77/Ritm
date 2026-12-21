@@ -41,3 +41,6 @@ show.request
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Версия, подставляемая build.ps1 -Version при сборке
+ritm/_version.py

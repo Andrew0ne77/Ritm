@@ -52,7 +52,30 @@
 
 ## Сборка из исходников
 ```powershell
-.\build.ps1
+.\build.ps1                  # версия из ritm\__init__.py
+.\build.ps1 -Version 1.2.3   # версия задаётся явно (так собирает релиз GitHub Actions)
+.\tools\check_exe.ps1        # самопроверка собранного dist\Ritm.exe
 ```
+`build.ps1` создаёт `.venv`, ставит зависимости, прогоняет юнит-тесты и собирает EXE; при любой ошибке
+сборка останавливается. Самопроверку можно запустить и вручную: `Ritm.exe --selftest отчёт.json`.
+
 Тесты: `python -m unittest tests.test_core`. Проверка интерфейса: `python -m tests.gui_interact`.
 Онлайн-графики на живых данных (нужна сеть): `python tests\live_outage_check.py` и `python tests\gui_outage.py`.
+
+## Выпуск новой версии
+Релизы собирает GitHub Actions (`.github/workflows/release.yml`) при отправке тега `vX.Y.Z`:
+```powershell
+git checkout main
+git pull
+git tag v1.0.1
+git push origin v1.0.1
+```
+Дальше всё автоматически, на чистой Windows-машине GitHub: установка Python 3.13 и зависимостей,
+юнит-тесты, сборка `build.ps1 -Version 1.0.1`, проверка интерфейса, самопроверка `Ritm.exe`,
+контрольная сумма. Только если всё прошло, создаётся релиз «Ритм v1.0.1» с `Ritm.exe`, `Ritm.exe.sha256` и
+списком коммитов с прошлого тега. Если что-то упало, релиза не будет: исправьте ошибку, удалите тег
+(`git tag -d v1.0.1` и `git push origin :refs/tags/v1.0.1`) и отправьте его заново.
+
+Версия программы берётся из тега, менять `ritm\__init__.py` не обязательно. Нумерация: `1.0.1` — исправления,
+`1.1.0` — новые возможности, `2.0.0` — несовместимые изменения. Пробная сборка без публикации:
+Actions → Release → Run workflow.
