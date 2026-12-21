@@ -1,6 +1,7 @@
 """Виджет «Диски» и «Свернуть все окна» на настоящих окнах: python -m tests.gui_disks
 
-RITM_SHOTS=<папка> — сохранить снимки. RITM_SKIP_FULLSCREEN=1 — не трогать рабочий стол.
+RITM_SHOTS=<папка> — сохранить снимки. RITM_SKIP_FULLSCREEN=1 — не считать ошибкой, если
+рабочий стол на этой машине не поднимается (раннер CI).
 """
 import os
 import subprocess
@@ -155,13 +156,17 @@ def run():
     pump()
 
     # «Свернуть все окна»
-    if not os.environ.get("RITM_SKIP_FULLSCREEN"):
+    if desktop.IS_WIN:
         top = app._create({"type": "clock", "x": 100, "y": 100, "topmost": True})
         pump(0.5)
         toggle_desktop()
         try:
             pump(1.5)
-            check(desktop._class(desktop._u.GetForegroundWindow()) in desktop.DESKTOP_CLASSES, "рабочий стол поднят")
+            shown = desktop._class(desktop._u.GetForegroundWindow()) in desktop.DESKTOP_CLASSES
+            if shown or not os.environ.get("RITM_SKIP_FULLSCREEN"):
+                check(shown, "рабочий стол поднят")
+            else:
+                print("SKIP рабочий стол на этой машине не поднимается")
             check(not under_desktop(w) and not under_desktop(top), "виджеты остались на рабочем столе")
         finally:
             toggle_desktop()
