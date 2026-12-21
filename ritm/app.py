@@ -726,7 +726,7 @@ class RhythmApp:
             self.desktop.update([w.hwnd for w in self.widgets if w.shown and w.hwnd and not w.eff_topmost])
         except Exception as e:
             print("desktop error:", repr(e), file=sys.stderr)
-        self.root.after(150, self._keep_on_desktop)
+        self._desktop_job = self.root.after(150, self._keep_on_desktop)
 
     def _do_tick(self):
         now = datetime.now()
@@ -788,6 +788,7 @@ class RhythmApp:
         self.quitting = True
         if self._save_job:
             self.root.after_cancel(self._save_job)
+        self.root.after_cancel(self._desktop_job)
         self.save_now()
         self.comfy.stop_all()
         self.tray.stop()

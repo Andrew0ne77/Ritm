@@ -848,7 +848,7 @@ class DisksWidget(BaseWidget):
             else:
                 text = f"своб. {sysmon.fmt_bytes(u.free)}"
                 if self.o["total"]:
-                    text += f" из {sysmon.fmt_bytes(u.total, 0)}"
+                    text += f" из {sysmon.fmt_bytes(u.total, 1 if u.total >= 1024 ** 4 else 0)}"
                 frac, col = u.percent / 100, self.level_color(u.percent)
             if (self.cache.get(f"v{i}") or {}).get("text") != text:
                 self.set(f"v{i}", text=text, fill=self.muted if u is None else self.fg)
@@ -1428,7 +1428,7 @@ WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, SystemWidget, DisksWidget
 TYPE_INFO = {
     "clock": ("clock", "Часы", "Время и дата"),
     "system": ("system", "Система", "ЦП, память, диск, сеть"),
-    "disks": ("disks", "Диски", "Место на выбранных дисках"),
+    "disks": ("disks", "Диски", "Свободное место"),
     "power": ("power", "Отключения", "График и обратный отсчёт"),
     "comfy": ("comfy", "ComfyUI", "Прогресс и очередь"),
 }

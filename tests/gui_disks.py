@@ -85,6 +85,7 @@ def run():
     app._do_tick()
     check(w.shown and names(w) == ["C:", "D:", "E:", "F:"], "новый виджет показывает все диски")
     check(text(w, "v0").startswith("своб. 307,2 МБ из 237 ГБ"), "свободно и общий объём: " + text(w, "v0"))
+    check(text(w, "v2") == "своб. 1,4 ТБ из 1,8 ТБ", "терабайты не округляются до целых: " + text(w, "v2"))
     last = w.canvas.bbox(w.items["b3_track"])
     check(last[3] <= w.win.winfo_height(), "все строки помещаются в окно")
     for i in range(4):
