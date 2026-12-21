@@ -1,0 +1,43 @@
+# Виртуальное окружение
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Сборка PyInstaller (EXE публикуется через GitHub Releases, не в репозитории)
+build/
+dist/
+*.spec
+
+# Кеши тестов и инструментов
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Данные программы, если RITM_DATA_DIR указан внутри проекта
+outage-cache/
+profiles/
+config.json
+show.request
+*.log
+*.tmp
+*.broken
+
+# Секреты и локальные настройки
+.env
+.env.*
+*.local.json
+.claude/settings.local.json
+
+# IDE и ОС
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
