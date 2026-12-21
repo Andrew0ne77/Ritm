@@ -45,6 +45,8 @@ def selftest(report_path):
         import pystray  # noqa: F401
         from ritm import weather
         checks["weather_icons"] = all(len(weather.icon_png(k, 32)) > 100 for k in ("clear", "rain", "snow", "drop"))
+        from ritm import sensors
+        sensors.Nvidia().read()  # не должно падать и без видеокарты NVIDIA
         checks["dependencies"] = psutil.cpu_count() is not None
 
         from ritm.app import RhythmApp

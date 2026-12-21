@@ -4,6 +4,8 @@ from collections import deque
 
 import psutil
 
+from . import sensors
+
 
 def fmt_bytes(n, digits=1):
     units = ["Б", "КБ", "МБ", "ГБ", "ТБ"]
@@ -60,6 +62,8 @@ class SystemMonitor:
         self._battery = (0.0, None)
         self._net_prev = None
         self._primed = False
+        self.gpu = sensors.Nvidia()
+        self.cpu_temp = sensors.CpuTemp()
 
     def _prime(self):
         psutil.cpu_percent(interval=None)
@@ -69,7 +73,7 @@ class SystemMonitor:
             self._net_prev = None
         self._primed = True
 
-    def sample(self, disks=(), battery=False):
+    def sample(self, disks=(), battery=False, gpu=False, temps=False):
         if not self._primed:
             self._prime()
         now = time.monotonic()
@@ -109,5 +113,9 @@ class SystemMonitor:
                     b = None
                 self._battery = (now, b)
             d["battery"] = b
+        if gpu:
+            d["gpu"] = self.gpu.read()
+        if temps:
+            d["cpu_temp"] = self.cpu_temp.read()
         self.data = d
         return d

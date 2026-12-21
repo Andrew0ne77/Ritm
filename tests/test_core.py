@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ["RITM_DATA_DIR"] = tempfile.mkdtemp(prefix="ritm_test_")
 
-from ritm import comfy, outage_ua, power, storage, sysmon, weather  # noqa: E402
+from ritm import comfy, outage_ua, power, sensors, storage, sysmon, weather  # noqa: E402
 
 
 class PowerTests(unittest.TestCase):
@@ -344,6 +344,54 @@ class WeatherTests(unittest.TestCase):
         res = weather.search("одесса", opener=lambda r, timeout: self.Resp(body))
         self.assertEqual(res, [{"name": "Одесса", "region": "Одесская область, Украина", "lat": 46.5, "lon": 30.7}])
         self.assertEqual(weather.search("б"), [])
+
+
+class SensorsTests(unittest.TestCase):
+    @staticmethod
+    def core_temp(temps, fahrenheit=0, delta=0, tj=95):
+        return (bytes(1024) + struct.pack("<128I", *[tj] * 128) + struct.pack("<II", len(temps), 1)
+                + struct.pack("<256f", *temps, *[0.0] * (256 - len(temps))) + bytes(116) + bytes([fahrenheit, delta])
+                + bytes(66))
+
+    @staticmethod
+    def afterburner(entries):
+        buf = struct.pack("<8I", 0x4D41484D, 0x20000, 32, len(entries), 1324, 0, 1, 0)
+        for name, v in entries:
+            buf += name.encode().ljust(1300, b"\0") + struct.pack("<3f3I", v, 0, 100, 0, 0, 0)
+        return buf
+
+    def test_core_temp(self):
+        self.assertEqual(sensors.parse_core_temp(self.core_temp([51.0, 56.5, 0.0])), 56.5)
+        self.assertAlmostEqual(sensors.parse_core_temp(self.core_temp([122.0], fahrenheit=1)), 50.0, 3)
+        self.assertEqual(sensors.parse_core_temp(self.core_temp([40.0, 30.0], delta=1)), 65.0)
+        self.assertIsNone(sensors.parse_core_temp(b"123"))
+        self.assertIsNone(sensors.parse_core_temp(None))
+
+    def test_afterburner(self):
+        self.assertEqual(sensors.parse_afterburner(self.afterburner([("GPU temperature", 48), ("CPU temperature", 61.5)])),
+                         61.5)
+        self.assertIsNone(sensors.parse_afterburner(self.afterburner([("CPU temperature", 3.4e38)])))
+        self.assertIsNone(sensors.parse_afterburner(self.afterburner([("CPU1 temperature", 50)])))
+        self.assertIsNone(sensors.parse_afterburner(bytes(64)))
+
+    def test_lhm(self):
+        def s(sid, text, value):
+            return {"Text": text, "Value": value, "SensorId": sid, "Children": []}
+        tree = {"Children": [{"Text": "Ryzen", "Children": [{"Text": "Temperatures", "Children": [
+            s("/amdcpu/0/temperature/2", "Core (Tctl/Tdie)", "54,3 °C"), s("/amdcpu/0/temperature/3", "CCD1", "57.0 °C"),
+            s("/amdcpu/0/load/0", "CPU Total", "99 %")]}]}, s("/gpu-nvidia/0/temperature/0", "GPU Core", "80,0 °C")]}
+        self.assertEqual(sensors.parse_lhm(tree), 54.3)
+        self.assertEqual(sensors.parse_lhm(s("/intelcpu/0/temperature/0", "CPU Package", "140,0 °F")), 60.0)
+        self.assertIsNone(sensors.parse_lhm({"Children": None}))
+
+    @unittest.skipUnless(sys.platform == "win32", "общая память Windows")
+    def test_shared_memory(self):
+        import mmap
+        data = self.core_temp([51.0, 56.5])
+        with mmap.mmap(-1, len(data), tagname="RitmTestMapping") as m:
+            m.write(data)
+            self.assertEqual(sensors.parse_core_temp(sensors.read_mapping("RitmTestMapping")), 56.5)
+        self.assertIsNone(sensors.read_mapping("RitmTestMappingНет"))
 
 
 class DisksTests(unittest.TestCase):

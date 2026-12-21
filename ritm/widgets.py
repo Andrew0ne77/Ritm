@@ -627,20 +627,60 @@ class ClockWidget(BaseWidget):
 class SystemWidget(BaseWidget):
     TYPE = "system"
     NAME = "Система"
-    SIZE = (300, 180)
+    SIZE = (300, 250)
     MIN = (180, 90)
     # диски и сеть — отдельные виджеты («Диски», «Сеть»)
-    OPTS = dict(cpu=True, ram=True, battery=False, graph=True)
+    OPTS = dict(cpu=True, ram=True, gpu=True, vram=True, temps=True, battery=False, graph=True, nrows=0)
+    TEMPS_URL = "https://github.com/Andrew0ne77/Ritm#температура-процессора"
     SETTINGS = [
         ("bool", "cpu", "Процессор"),
         ("bool", "graph", "График загрузки процессора"),
         ("bool", "ram", "Оперативная память"),
+        ("bool", "gpu", "Видеокарта (NVIDIA)"),
+        ("bool", "vram", "Видеопамять (NVIDIA)"),
+        ("bool", "temps", "Температуры"),
+        ("note", "temp_note"),
+        ("action", "Как включить температуру процессора", "open_temps_help"),
         ("bool", "battery", "Батарея (ноутбук)"),
     ]
-    LABELS = {"cpu": "Процессор", "ram": "Память", "battery": "Батарея"}
+    LABELS = {"cpu": "Процессор", "ram": "Память", "gpu": "Видеокарта", "vram": "Видеопамять", "battery": "Батарея"}
 
     def rows(self):
-        return [k for k in ("cpu", "ram", "battery") if self.o.get(k)]
+        """Строки, которые сейчас рисуются: без карты NVIDIA её строк нет."""
+        has_gpu = self._gpu_seen
+        return [k for k in ("cpu", "ram", "gpu", "vram", "battery")
+                if self.o.get(k) and (has_gpu or k not in ("gpu", "vram"))]
+
+    def on_create(self):
+        self._gpu_seen = False
+        if self.o["gpu"] or self.o["vram"]:
+            self._gpu_seen = self.app.sysmon.gpu.read() is not None
+        self._drawn = None
+        self._grow()
+
+    def on_opt_changed(self, key):
+        self._grow()
+
+    def _grow(self):
+        """Строк стало больше, чем помещается, — увеличиваем высоту (один раз, дальше размер за пользователем)."""
+        n = len(self.rows())
+        if n <= (self.o.get("nrows") or 0):
+            return
+        self.o["nrows"] = n
+        need = int((54 + n * 31 * self.cfg["scale"] + (50 if self.o["graph"] and self.o["cpu"] else 0)) * theme.S)
+        if self.cfg["h"] < need:
+            self.cfg["h"] = need
+            self.win.geometry(f"{self.cfg['w']}x{need}")
+
+    def temp_note(self):
+        src = self.app.sysmon.cpu_temp.source
+        if src:
+            return f"Температура процессора: берётся из {src}."
+        return ("Температура видеокарты читается сама. Температуру процессора Windows не отдаёт: она появится, если "
+                "запущены LibreHardwareMonitor, Core Temp или MSI Afterburner.")
+
+    def open_temps_help(self):
+        webbrowser.open(self.TEMPS_URL)
 
     def title_text(self):
         return self.cfg["title"]
@@ -650,9 +690,10 @@ class SystemWidget(BaseWidget):
         s = self.cfg["scale"]
         pad, top = self.header(W, H)
         rows = self.rows()
+        self._drawn = tuple(rows)
         avail = H - top - pad
         graph = self.o["graph"] and self.o["cpu"]
-        gh = avail * (0.36 if rows else 1) if graph else 0
+        gh = avail * ((0.36 if len(rows) < 3 else 0.26) if rows else 1) if graph else 0
         n = max(1, len(rows))
         rh = (avail - gh - (pad * 0.5 if graph else 0)) / n
         fs = max(9, min(rh * 0.36, 15 * theme.S) * s)
@@ -664,6 +705,9 @@ class SystemWidget(BaseWidget):
             lbl = self.LABELS[k]
             self.items["l_" + k] = cv.create_text(pad, y + fs * 0.1, text=lbl, font=lf, fill=self.muted, anchor="nw")
             self.items["v_" + k] = cv.create_text(W - pad, y + fs * 0.1, text="—", font=vf, fill=self.fg, anchor="ne")
+            if k in ("cpu", "gpu") and self.o["temps"]:  # температура — рядом с названием
+                self.items["t_" + k] = cv.create_text(pad + lf.measure(lbl) + fs * 0.7, y + fs * 0.1, text="", font=lf,
+                                                      fill=self.muted, anchor="nw")
             self.bar("b_" + k, pad + bt / 2, y + fs * 1.55 + bt / 2, W - pad - bt / 2, bt)
             y += rh
         if graph:
@@ -684,10 +728,38 @@ class SystemWidget(BaseWidget):
             return self.status_color("warn")
         return self.accent
 
+    def set_temp(self, key, t, warn, danger):
+        if t is None:
+            self.set("t_" + key, text="", fill=self.muted)
+        else:
+            col = self.status_color("danger") if t >= danger else self.status_color("warn") if t >= warn else self.muted
+            self.set("t_" + key, text=f"{t:.0f}°C", fill=col)
+
     def refresh(self, now):
         d = self.app.sysmon.data
         if not d:
             return
+        g = d.get("gpu")
+        if g and not self._gpu_seen:  # драйвер появился после запуска
+            self._gpu_seen = True
+            self._grow()
+        if self._drawn != tuple(self.rows()):
+            self.redraw()
+            return
+        self.set_temp("cpu", d.get("cpu_temp"), 80, 90)
+        self.set_temp("gpu", g["temp"] if g else None, 80, 87)
+        if "v_gpu" in self.items:
+            load = g["load"] if g else None
+            self.set("v_gpu", text="—" if load is None else f"{load}%")
+            self.set_bar("b_gpu", (load or 0) / 100, self.level_color(load or 0))
+        if "v_vram" in self.items:
+            if g:
+                p = g["used"] * 100 / g["total"]
+                self.set("v_vram", text=f"{g['used'] / 1024 ** 3:.1f} / {g['total'] / 1024 ** 3:.0f} ГБ".replace(".", ","))
+                self.set_bar("b_vram", p / 100, self.level_color(p))
+            else:
+                self.set("v_vram", text="—")
+                self.set_bar("b_vram", 0)
         if self.o["cpu"]:
             v = d["cpu"]
             self.set("v_cpu", text=f"{v:.0f}%")
@@ -1652,7 +1724,7 @@ WIDGET_TYPES = {cls.TYPE: cls for cls in (ClockWidget, WeatherWidget, SystemWidg
 TYPE_INFO = {
     "clock": ("clock", "Часы", "Время и дата"),
     "weather": ("weather", "Погода", "Прогноз на 7 дней"),
-    "system": ("system", "Система", "Процессор и память"),
+    "system": ("system", "Система", "ЦП, память, видеокарта"),
     "net": ("net", "Сеть", "Скорость и график"),
     "disks": ("disks", "Диски", "Свободное место"),
     "power": ("power", "Отключения", "График и обратный отсчёт"),

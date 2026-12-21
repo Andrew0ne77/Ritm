@@ -732,11 +732,13 @@ class RhythmApp:
         now = datetime.now()
         self._poll_game_mode()
         visible = [w for w in self.widgets if w.shown]
-        disks, battery, need_sys = set(), False, False
+        disks, battery, need_sys, gpu, temps = set(), False, False, False, False
         for w in visible:
             if w.TYPE == "system":
                 need_sys = True
                 battery = battery or w.o.get("battery")
+                gpu = gpu or w.o.get("gpu") or w.o.get("vram")
+                temps = temps or (w.o.get("cpu") and w.o.get("temps"))
             elif w.TYPE == "disks":
                 need_sys = True
                 disks.update(w.paths())
@@ -745,7 +747,7 @@ class RhythmApp:
             elif w.TYPE == "weather":
                 w.poll()
         if need_sys:
-            self.sysmon.sample(disks, battery)
+            self.sysmon.sample(disks, battery, gpu, temps)
         for w in self.widgets:
             if w.TYPE == "power":
                 w.poll_source()

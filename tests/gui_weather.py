@@ -166,6 +166,29 @@ def run():
     check(texts(n)[2].startswith("↓") and texts(n)[4].startswith("↑"), f"скорость сети: {texts(n)}")
     check(len(n.canvas.coords(n.items["g_down"])) > 20 and inside(n) and not overlaps(n), "график сети нарисован")
     check(not any(("Диск" in t or "Сеть" in t) for t in texts(s)), f"в «Системе» больше нет диска и сети: {texts(s)}")
+    check("v_gpu" not in s.items or s._gpu_seen, "без карты NVIDIA её строк нет")
+    app.remove_widget(s)
+    gpu = {"load": 34, "used": 4.63 * 1024 ** 3, "total": 12 * 1024 ** 3, "temp": 88}
+    app.sysmon.gpu.read = lambda: gpu
+    app.sysmon.cpu_temp.read = lambda: 56.5
+    s = app._create({"type": "system", "x": 60, "y": 500, "w": 300, "h": 120})
+    pump(0.3)
+    app._do_tick()
+    pump()
+    app._do_tick()
+    tx = texts(s)
+    check(all(t in tx for t in ("34%", "88°C", "56°C", "4,6 / 12 ГБ")), f"видеокарта и температуры: {tx}")
+    check(s.cfg["h"] > 200 and inside(s) and not overlaps(s), f"окно выросло под строки, ничего не налезает {overlaps(s)}")
+    check(s.canvas.itemcget(s.items["t_gpu"], "fill") == s.status_color("danger"), "перегрев подсвечен")
+    app.sysmon.cpu_temp.read = lambda: None
+    app._do_tick()
+    check(s.canvas.itemcget(s.items["t_cpu"], "text") == "", "нет источника — температуры процессора просто нет")
+    app.sysmon.cpu_temp.read = lambda: 56.5
+    app._do_tick()
+    app.open_settings(s)
+    pump()
+    shot(app, "system_settings", app.dialogs[("settings", s.cfg["id"])])
+    app.dialogs[("settings", s.cfg["id"])].close()
     shot(app, "net", n.win)
     shot(app, "system", s.win)
     app.show_main()

@@ -213,6 +213,9 @@ class SettingsDialog(_Dialog):
                              "Новые диски и флешки появятся сами")
             for v, name in choices:
                 toggles[v] = self.row(card, name, lambda p, v=v: ui.Toggle(p, cur is None or v in cur, one))
+        elif kind == "note":
+            ui.label(card, getattr(w, spec[1])(), "faint", 8, wraplength=px(330), justify="left").pack(
+                anchor="w", pady=(0, px(4)))
         elif kind == "city":
             self._city_row(card, spec[1])
         elif kind == "entry":
