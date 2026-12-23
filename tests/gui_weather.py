@@ -97,6 +97,11 @@ def run():
     days = [t for t in tx if t in ("Сег", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")]
     check(len(days) == 7 and days[0] == "Сег", f"прогноз на 7 дней: {days}")
     check(sum(t.endswith("%") for t in tx) >= 6 and sum(t.endswith("°") for t in tx) == 14, "максимум, минимум, осадки")
+    first = weather.city_today(w._data)
+    from ritm.widgets import MONTHS_SHORT
+    want = [first + timedelta(days=i) for i in range(7)]
+    check(all(f"{x.day} {MONTHS_SHORT[x.month - 1]}" in tx or f"{x:%d.%m}" in tx for x in want),
+          "под каждым днём число и месяц")
     check(inside(w) and not overlaps(w), f"ничего не обрезано и не налезает {overlaps(w)}")
     shot(app, "weather", w.win)
     for W, H in ((220, 100), (260, 200), (340, 220), (560, 420), (700, 260)):
@@ -108,12 +113,15 @@ def run():
             if scale == 1.0:
                 shot(app, f"weather_{W}x{H}", w.win)
     w.cfg["scale"] = 1.0
-    w.win.geometry("340x290")
+    w.win.geometry("340x290+30+60")
     pump()
 
     check(all(len(weather.icon_png(k, z)) > 50 for z in range(8, 130, 3) for k in (
         "clear", "clear-night", "partly", "partly-night", "cloud", "fog", "drizzle", "rain", "snow", "sleet",
         "thunder", "drop")), "все иконки рисуются в любом размере")
+
+    check(any("." in t or t.split()[-1:] and t.split()[-1] in MONTHS_SHORT for t in texts(w)),
+          "даты видны и в виджете прежнего размера 340x290")
 
     # город через диалог
     app.open_settings(w)

@@ -19,6 +19,7 @@ from .theme import UI, blend
 
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
               "сентября", "октября", "ноября", "декабря"]
+MONTHS_SHORT = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
 WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 
 COMMON_DEFAULTS = dict(
@@ -867,7 +868,7 @@ class WeatherWidget(BaseWidget):
     """Погода сейчас и прогноз на 7 дней для выбранного города."""
     TYPE = "weather"
     NAME = "Погода"
-    SIZE = (340, 290)
+    SIZE = (340, 300)
     MIN = (200, 90)
     OPTS = dict(city=None, details=True, precip=True)
     SETTINGS = [
@@ -974,7 +975,10 @@ class WeatherWidget(BaseWidget):
         show_days = bool(days) and avail - head_min >= need
         show_min = show_days and avail - head_min >= need + f * 1.45
         show_rain = show_min and self.o["precip"] and avail - head_min >= need + f * 2.9
-        fh = need + f * 1.45 * (show_min + show_rain) if show_days else 0
+        # дата под днём недели — если после остальных строк ещё есть место
+        extra = f * 1.45 * (show_min + show_rain)
+        show_date = show_days and avail - head_min >= need + extra + f * 1.2
+        fh = need + extra + f * 1.2 * show_date if show_days else 0
         head = min(avail - fh, max(92 * S, avail * 0.38))
         # сейчас
         big = min(head, W * 0.24)
@@ -1005,6 +1009,14 @@ class WeatherWidget(BaseWidget):
         # прогноз
         nf, hf = self.font("day", f), self.font("max", f * 1.08, "bold")
         lf, rf = self.font("min", f), self.font("rain", f * 0.86)
+        df = self.font("date", f * 0.82)
+
+        def short_date(d):
+            return f"{d.day} {MONTHS_SHORT[d.month - 1]}"
+        # «24 дек», а в узком окне «24.12» — одинаково для всех дней
+        if any(df.measure(short_date(x["date"])) > col_w - 4 * S for x in days):
+            def short_date(d):
+                return f"{d:%d.%m}"
         y0 = H - pad - fh
         today = weather.city_today(d)
         for i, day in enumerate(days[:weather.DAYS]):
@@ -1013,6 +1025,9 @@ class WeatherWidget(BaseWidget):
             name = "Сег" if day["date"] == today else power.DAY_SHORT[day["date"].weekday()]
             cv.create_text(x, y, text=name, font=nf, fill=self.accent if day["date"] == today else self.fg, anchor="n")
             y += f * 1.6
+            if show_date:
+                cv.create_text(x, y - f * 0.12, text=short_date(day["date"]), font=df, fill=self.muted, anchor="n")
+                y += f * 1.2
             self._icon(weather.describe(day["code"])[0], ic, x, y + ic / 2)
             y += ic + f * 0.1
             cv.create_text(x, y, text=weather.fmt_temp(day["max"]), font=hf, fill=self.fg, anchor="n")
